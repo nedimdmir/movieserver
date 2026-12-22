@@ -1,6 +1,7 @@
 /target
 /media
 /.movieserver-data
+/movieserver.exe
 *.log
 .DS_Store
 Thumbs.db

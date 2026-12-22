@@ -20,7 +20,7 @@ jobs:
             artifact: movieserver-windows-x86_64.exe
             ext: .exe
           - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
+            target: x86_64-unknown-linux-musl
             artifact: movieserver-linux-x86_64
             ext: ""
           - os: macos-latest
