@@ -10,10 +10,12 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::process::Command;
 use tokio_util::io::ReaderStream;
 
-use crate::security::{canonical_within, verify_magic_bytes};
+use crate::security::{
+    canonical_within, is_direct_navigation_download, verify_magic_bytes, verify_magic_slice,
+};
 use crate::AppState;
 
-const STREAM_CHUNK_SIZE: usize = 64 * 1024;
+const STREAM_CHUNK_SIZE: usize = 256 * 1024;
 
 /// Parses a single HTTP `Range: bytes=...` header into an inclusive `(start, end)` byte range.
 pub fn parse_range_header(header_val: &str, file_size: u64) -> Result<(u64, u64), ()> {
@@ -61,6 +63,14 @@ pub async fn stream_media_handler(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
+    if is_direct_navigation_download(&headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            "Direct download disabled; view inside player only",
+        )
+            .into_response();
+    }
+
     let item = {
         let lib = state.library.read().await;
         lib.items.get(&id).cloned()
@@ -69,13 +79,10 @@ pub async fn stream_media_handler(
         return (StatusCode::NOT_FOUND, "Media not found").into_response();
     };
 
-    // Re-verify path containment and magic bytes at serve time (mitigates TOCTOU file swaps).
+    // Re-verify path containment and open file once asynchronously.
     let canon_root = state.canonical_media_dir.read().await.clone();
     let Some(safe_path) = canonical_within(&canon_root, &item.path) else {
         return (StatusCode::FORBIDDEN, "Invalid media path").into_response();
-    };
-    let Ok(mime) = verify_magic_bytes(&safe_path, &item.extension) else {
-        return (StatusCode::FORBIDDEN, "Media failed integrity verification").into_response();
     };
 
     let Ok(mut file) = tokio::fs::File::open(&safe_path).await else {
@@ -84,7 +91,17 @@ pub async fn stream_media_handler(
     let Ok(meta) = file.metadata().await else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "Cannot stat media file").into_response();
     };
+    if !meta.is_file() || meta.len() == 0 {
+        return (StatusCode::FORBIDDEN, "Invalid media file").into_response();
+    }
     let file_size = meta.len();
+
+    // Verify magic bytes on the open handle (zero double-open, zero blocking I/O).
+    let mut head_buf = [0u8; 32];
+    let head_len = file.read(&mut head_buf).await.unwrap_or(0);
+    let Ok(mime) = verify_magic_slice(&head_buf[..head_len], &item.extension) else {
+        return (StatusCode::FORBIDDEN, "Media failed integrity verification").into_response();
+    };
 
     let range_hdr = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
 
@@ -113,9 +130,13 @@ pub async fn stream_media_handler(
             )
             .header(header::CONTENT_LENGTH, chunk_len.to_string())
             .header(header::CONTENT_DISPOSITION, "inline")
+            .header(header::CACHE_CONTROL, "no-store")
             .body(Body::from_stream(stream))
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
     } else {
+        if file.seek(SeekFrom::Start(0)).await.is_err() {
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Seek failed").into_response();
+        }
         let stream = ReaderStream::with_capacity(file, STREAM_CHUNK_SIZE);
         Response::builder()
             .status(StatusCode::OK)
@@ -123,6 +144,7 @@ pub async fn stream_media_handler(
             .header(header::ACCEPT_RANGES, "bytes")
             .header(header::CONTENT_LENGTH, file_size.to_string())
             .header(header::CONTENT_DISPOSITION, "inline")
+            .header(header::CACHE_CONTROL, "no-store")
             .body(Body::from_stream(stream))
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
     }
@@ -207,8 +229,8 @@ pub async fn poster_handler(
         if !thumb_path.exists() {
             let _ = tokio::fs::create_dir_all(&thumb_dir).await;
             let tmp_path = thumb_dir.join(format!("{id}.tmp.jpg"));
-            let ok = run_ffmpeg_thumb(&safe_media, &tmp_path, "00:00:15").await
-                || run_ffmpeg_thumb(&safe_media, &tmp_path, "00:00:01").await;
+            let ok = run_ffmpeg_thumb(&state, &safe_media, &tmp_path, "00:00:15").await
+                || run_ffmpeg_thumb(&state, &safe_media, &tmp_path, "00:00:01").await;
             if ok {
                 let _ = tokio::fs::rename(&tmp_path, &thumb_path).await;
             } else {
@@ -233,8 +255,13 @@ pub async fn poster_handler(
     }
 }
 
-async fn run_ffmpeg_thumb(media_path: &StdPath, out_path: &StdPath, seek: &str) -> bool {
-    let status = Command::new("ffmpeg")
+async fn run_ffmpeg_thumb(
+    state: &Arc<AppState>,
+    media_path: &StdPath,
+    out_path: &StdPath,
+    seek: &str,
+) -> bool {
+    let Ok(mut child) = Command::new("ffmpeg")
         .arg("-nostdin")
         .arg("-hide_banner")
         .arg("-loglevel")
@@ -257,8 +284,19 @@ async fn run_ffmpeg_thumb(media_path: &StdPath, out_path: &StdPath, seek: &str) 
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true)
-        .status()
-        .await;
+        .spawn()
+    else {
+        return false;
+    };
+
+    let pid = child.id();
+    if let Some(p) = pid {
+        state.register_child_pid(p);
+    }
+    let status = child.wait().await;
+    if let Some(p) = pid {
+        state.unregister_child_pid(p);
+    }
 
     match status {
         Ok(s) if s.success() => verify_magic_bytes(out_path, "jpg").is_ok(),

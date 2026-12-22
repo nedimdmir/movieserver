@@ -250,6 +250,7 @@ pub struct BrandingUpdateReq {
     pub bg_color: Option<String>,
     pub splash_enabled: Option<bool>,
     pub splash_duration_ms: Option<u32>,
+    pub splash_animation: Option<String>,
 }
 
 pub async fn update_branding_handler(
@@ -265,6 +266,7 @@ pub async fn update_branding_handler(
         req.bg_color,
         req.splash_enabled,
         req.splash_duration_ms,
+        req.splash_animation,
     ) {
         Ok(b) => b,
         Err(msg) => {

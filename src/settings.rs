@@ -16,6 +16,7 @@ pub struct BrandingConfig {
     pub bg_color: String,
     pub splash_enabled: bool,
     pub splash_duration_ms: u32,
+    pub splash_animation: String,
     pub has_splash_image: bool,
     pub splash_image_ext: Option<String>,
     pub has_logo_image: bool,
@@ -31,11 +32,21 @@ impl Default for BrandingConfig {
             bg_color: "#0b0c10".to_string(),
             splash_enabled: true,
             splash_duration_ms: 2000,
+            splash_animation: "cinema".to_string(),
             has_splash_image: false,
             splash_image_ext: None,
             has_logo_image: false,
             logo_image_ext: None,
         }
+    }
+}
+
+pub fn validate_splash_animation(raw: &str) -> Result<String, &'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "cinema" | "zoom" | "pulse" | "slide" | "none" => {
+            Ok(raw.trim().to_ascii_lowercase())
+        }
+        _ => Err("Gecersiz splash animasyon secimi"),
     }
 }
 
@@ -119,6 +130,7 @@ pub fn sanitize_branding_update(
     bg_color: Option<String>,
     splash_enabled: Option<bool>,
     splash_duration_ms: Option<u32>,
+    splash_animation: Option<String>,
 ) -> Result<BrandingConfig, &'static str> {
     let mut next = current.clone();
     if let Some(name) = app_name {
@@ -147,6 +159,9 @@ pub fn sanitize_branding_update(
     if let Some(ms) = splash_duration_ms {
         next.splash_duration_ms = ms.clamp(500, 8000);
     }
+    if let Some(anim) = splash_animation {
+        next.splash_animation = validate_splash_animation(&anim)?;
+    }
     Ok(next)
 }
 
@@ -165,6 +180,9 @@ impl AppSettings {
             loaded.branding.bg_color = "#0b0c10".to_string();
         }
         loaded.branding.splash_duration_ms = loaded.branding.splash_duration_ms.clamp(500, 8000);
+        if validate_splash_animation(&loaded.branding.splash_animation).is_err() {
+            loaded.branding.splash_animation = "cinema".to_string();
+        }
         loaded
     }
 

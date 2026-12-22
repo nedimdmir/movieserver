@@ -17,7 +17,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::sync::{RwLock, Semaphore};
 
 use crate::admin::{
@@ -49,7 +49,7 @@ pub struct AppState {
     pub config: Config,
     pub canonical_media_dir: RwLock<PathBuf>,
     pub settings: RwLock<AppSettings>,
-    pub library: RwLock<Library>,
+    pub library: RwLock<Arc<Library>>,
     pub persistent: RwLock<AppPersistentState>,
     pub ffmpeg_available: bool,
     pub transcode_sem: Arc<Semaphore>,
@@ -59,6 +59,56 @@ pub struct AppState {
     pub auth: Option<Arc<SessionAuth>>,
     pub self_sha256: String,
     pub lan_url: RwLock<String>,
+    pub active_pids: Mutex<Vec<u32>>,
+}
+
+impl AppState {
+    pub fn register_child_pid(&self, pid: u32) {
+        if let Ok(mut pids) = self.active_pids.lock() {
+            if !pids.contains(&pid) {
+                pids.push(pid);
+            }
+        }
+    }
+
+    pub fn unregister_child_pid(&self, pid: u32) {
+        if let Ok(mut pids) = self.active_pids.lock() {
+            pids.retain(|&p| p != pid);
+        }
+    }
+
+    pub fn kill_all_children(&self) {
+        let pids: Vec<u32> = self
+            .active_pids
+            .lock()
+            .map(|mut v| std::mem::take(&mut *v))
+            .unwrap_or_default();
+        for pid in pids {
+            kill_pid(pid);
+        }
+    }
+}
+
+fn kill_pid(pid: u32) {
+    use std::process::{Command, Stdio};
+    #[cfg(target_os = "windows")]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/F", "/T"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
 }
 
 /// Discovers the local LAN IP without sending any packets on the network.
@@ -99,7 +149,7 @@ pub async fn rescan_now(state: &Arc<AppState>) -> (usize, usize) {
     };
     let count = new_lib.items.len();
     let rejected = new_lib.rejected_count;
-    *state.library.write().await = new_lib;
+    *state.library.write().await = Arc::new(new_lib);
     (count, rejected)
 }
 
@@ -144,12 +194,13 @@ pub fn init_app_state(cfg: Config) -> Result<Arc<AppState>, String> {
         config: cfg,
         canonical_media_dir: RwLock::new(canonical_media_dir),
         settings: RwLock::new(settings),
-        library: RwLock::new(initial_lib),
+        library: RwLock::new(Arc::new(initial_lib)),
         persistent: RwLock::new(persistent),
         ffmpeg_available,
         auth,
         self_sha256,
         lan_url: RwLock::new(lan_url),
+        active_pids: Mutex::new(Vec::new()),
     }))
 }
 
@@ -243,11 +294,28 @@ async fn logo_png_handler() -> Response {
         .into_response()
 }
 
-async fn favicon_handler() -> Response {
+async fn favicon_handler(State(state): State<Arc<AppState>>) -> Response {
+    // Serve user-uploaded custom logo as browser tab icon when present.
+    let dir = state.config.data_dir.join("branding");
+    for ext in ["jpg", "png", "webp"] {
+        let p = dir.join(format!("logo.{ext}"));
+        if p.is_file() {
+            if let Ok(mime) = verify_magic_bytes(&p, ext) {
+                if let Ok(bytes) = tokio::fs::read(&p).await {
+                    return Response::builder()
+                        .status(StatusCode::OK)
+                        .header(header::CONTENT_TYPE, HeaderValue::from_static(mime))
+                        .header(header::CACHE_CONTROL, "no-store")
+                        .body(axum::body::Body::from(bytes))
+                        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+                }
+            }
+        }
+    }
     (
         [
             (header::CONTENT_TYPE, "image/x-icon"),
-            (header::CACHE_CONTROL, "public, max-age=86400"),
+            (header::CACHE_CONTROL, "public, max-age=3600"),
         ],
         FAVICON_ICO,
     )
@@ -401,9 +469,17 @@ async fn info_handler(
     })
 }
 
-async fn library_handler(State(state): State<Arc<AppState>>) -> Json<Library> {
+async fn library_handler(State(state): State<Arc<AppState>>) -> Response {
     let lib = state.library.read().await.clone();
-    Json(lib)
+    match serde_json::to_vec(&*lib) {
+        Ok(bytes) => Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(axum::body::Body::from(bytes))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Serialization failed").into_response(),
+    }
 }
 
 async fn rescan_handler(State(state): State<Arc<AppState>>) -> Response {

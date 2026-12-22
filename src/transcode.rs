@@ -1,6 +1,6 @@
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use std::io;
@@ -13,10 +13,10 @@ use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::OwnedSemaphorePermit;
 use tokio_util::io::ReaderStream;
 
-use crate::security::{canonical_within, verify_magic_bytes};
+use crate::security::{canonical_within, is_direct_navigation_download, verify_magic_bytes};
 use crate::AppState;
 
-const TRANSCODE_CHUNK_SIZE: usize = 64 * 1024;
+const TRANSCODE_CHUNK_SIZE: usize = 256 * 1024;
 
 #[derive(Debug, Deserialize)]
 pub struct TranscodeQuery {
@@ -44,6 +44,16 @@ struct OwnedChildStdout {
     stdout: ChildStdout,
     _child: Child,
     _permit: OwnedSemaphorePermit,
+    state: Arc<AppState>,
+    pid: Option<u32>,
+}
+
+impl Drop for OwnedChildStdout {
+    fn drop(&mut self) {
+        if let Some(p) = self.pid {
+            self.state.unregister_child_pid(p);
+        }
+    }
 }
 
 impl AsyncRead for OwnedChildStdout {
@@ -60,7 +70,15 @@ pub async fn transcode_handler(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
     Query(query): Query<TranscodeQuery>,
+    headers: HeaderMap,
 ) -> Response {
+    if is_direct_navigation_download(&headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            "Direct download disabled; view inside player only",
+        )
+            .into_response();
+    }
     if !state.ffmpeg_available {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -159,10 +177,17 @@ pub async fn transcode_handler(
         return (StatusCode::INTERNAL_SERVER_ERROR, "Missing FFmpeg stdout").into_response();
     };
 
+    let pid = child.id();
+    if let Some(p) = pid {
+        state.register_child_pid(p);
+    }
+
     let owned = OwnedChildStdout {
         stdout,
         _child: child,
         _permit: permit,
+        state: state.clone(),
+        pid,
     };
     let stream = ReaderStream::with_capacity(owned, TRANSCODE_CHUNK_SIZE);
 

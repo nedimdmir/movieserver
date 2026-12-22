@@ -9,6 +9,7 @@
       bg_color: "#0b0c10",
       splash_enabled: true,
       splash_duration_ms: 2000,
+      splash_animation: "cinema",
       has_splash_image: false,
       has_logo_image: false,
     },
@@ -142,6 +143,19 @@
     studioLogoEl.src = logoUrl;
     studioLogoEl.classList.remove("hidden");
 
+    const fav = $("favicon-link");
+    if (fav) fav.href = `/favicon.ico?v=${state.brandingBust}`;
+    const favPng = $("favicon-png-link");
+    if (favPng) favPng.href = state.branding.has_logo_image ? logoUrl : "/assets/logo.png";
+
+    const sc = $("splash-content");
+    if (sc) {
+      const anim = ["cinema", "zoom", "pulse", "slide", "none"].includes(state.branding.splash_animation)
+        ? state.branding.splash_animation
+        : "cinema";
+      sc.className = `splash-content anim-${anim}`;
+    }
+
     const splashBgEl = $("splash-bg-img");
     const studioSplashEl = $("studio-splash-preview");
     if (state.branding.has_splash_image) {
@@ -164,6 +178,15 @@
   function showSplash(force = false) {
     if (!force && !state.branding.splash_enabled) return;
     const screen = $("splash-screen");
+    const sc = $("splash-content");
+    if (sc) {
+      const anim = ["cinema", "zoom", "pulse", "slide", "none"].includes(state.branding.splash_animation)
+        ? state.branding.splash_animation
+        : "cinema";
+      sc.className = "splash-content";
+      void sc.offsetWidth;
+      sc.className = `splash-content anim-${anim}`;
+    }
     screen.classList.remove("hidden", "closing");
     clearTimeout(showSplash._timer);
 
@@ -719,6 +742,7 @@
     const ms = Number(b.splash_duration_ms) || 2000;
     $("brand-splash-duration").value = String(ms);
     $("brand-splash-duration-label").textContent = `${(ms / 1000).toFixed(1)} sn`;
+    $("brand-splash-anim").value = b.splash_animation || "cinema";
     applyBranding(b, false);
   }
 
@@ -1240,6 +1264,7 @@
           bg_color: $("brand-bg-color").value,
           splash_enabled: $("brand-splash-enabled").checked,
           splash_duration_ms: Number($("brand-splash-duration").value),
+          splash_animation: $("brand-splash-anim").value,
         }),
       });
       state.brandingBust = Date.now();
@@ -1255,6 +1280,7 @@
         app_name: $("brand-app-name").value.trim() || "MOVIESERVER",
         tagline: $("brand-tagline").value.trim(),
         splash_duration_ms: Number($("brand-splash-duration").value),
+        splash_animation: $("brand-splash-anim").value,
       },
       false
     );
@@ -1340,6 +1366,12 @@
   });
 
   const videoEl = $("video-el");
+  // Prevent right-click "Save video / image as" in view-only mode.
+  videoEl.addEventListener("contextmenu", (e) => e.preventDefault());
+  $("player-overlay").addEventListener("contextmenu", (e) => e.preventDefault());
+  document.addEventListener("contextmenu", (e) => {
+    if (e.target.closest?.(".poster-wrap")) e.preventDefault();
+  });
   videoEl.addEventListener("timeupdate", () => saveProgress(false));
   videoEl.addEventListener("pause", () => saveProgress(true));
   videoEl.addEventListener("ended", () => {

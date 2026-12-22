@@ -114,7 +114,41 @@ textarea:focus-visible,
   text-align: center;
   padding: 24px;
   max-width: 720px;
-  animation: splash-rise 0.6s ease;
+}
+
+.splash-content.anim-cinema {
+  animation: splash-rise 0.7s ease both;
+}
+
+.splash-content.anim-zoom {
+  animation: splash-zoom 0.9s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.splash-content.anim-pulse {
+  animation: splash-pulse 1.3s ease-in-out infinite;
+}
+
+.splash-content.anim-slide {
+  animation: splash-slide-in 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.splash-content.anim-none {
+  animation: none;
+}
+
+@keyframes splash-zoom {
+  from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes splash-pulse {
+  0%, 100% { opacity: 0.92; transform: scale(0.98); }
+  50% { opacity: 1; transform: scale(1.04); }
+}
+
+@keyframes splash-slide-in {
+  from { opacity: 0; transform: translateX(-60px); }
+  to { opacity: 1; transform: translateX(0); }
 }
 
 .splash-logo-img {

@@ -96,19 +96,12 @@ fn has_dangerous_header(buf: &[u8]) -> bool {
         || trimmed.starts_with(b"<svg")
 }
 
-/// Validates BOTH the file extension and its leading magic bytes.
-/// Returns the safe, hard-coded MIME type if valid.
-pub fn verify_magic_bytes(path: &Path, ext: &str) -> Result<&'static str, &'static str> {
-    let mut file = File::open(path).map_err(|_| "cannot open file")?;
-    let meta = file.metadata().map_err(|_| "cannot stat file")?;
-    if !meta.is_file() || meta.len() == 0 {
-        return Err("not a non-empty regular file");
+/// Validates a leading byte slice against the expected extension and rejects dangerous headers.
+pub fn verify_magic_slice(head: &[u8], ext: &str) -> Result<&'static str, &'static str> {
+    let n = head.len();
+    if n == 0 {
+        return Err("empty file");
     }
-
-    let mut buf = [0u8; 32];
-    let n = file.read(&mut buf).map_err(|_| "cannot read header")?;
-    let head = &buf[..n];
-
     if has_dangerous_header(head) {
         return Err("rejected dangerous file signature");
     }
@@ -179,6 +172,35 @@ pub fn verify_magic_bytes(path: &Path, ext: &str) -> Result<&'static str, &'stat
         }
         _ => Err("unsupported extension"),
     }
+}
+
+/// Validates BOTH the file extension and its leading magic bytes.
+/// Returns the safe, hard-coded MIME type if valid.
+pub fn verify_magic_bytes(path: &Path, ext: &str) -> Result<&'static str, &'static str> {
+    let mut file = File::open(path).map_err(|_| "cannot open file")?;
+    let meta = file.metadata().map_err(|_| "cannot stat file")?;
+    if !meta.is_file() || meta.len() == 0 {
+        return Err("not a non-empty regular file");
+    }
+
+    let mut buf = [0u8; 32];
+    let n = file.read(&mut buf).map_err(|_| "cannot read header")?;
+    verify_magic_slice(&buf[..n], ext)
+}
+
+/// Returns true if the request is a direct top-level browser navigation / embed
+/// rather than playback inside the `<video>` element (helps block direct downloads).
+pub fn is_direct_navigation_download(headers: &axum::http::HeaderMap) -> bool {
+    let Some(dest) = headers
+        .get("sec-fetch-dest")
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    matches!(
+        dest.trim().to_ascii_lowercase().as_str(),
+        "document" | "iframe" | "object" | "embed"
+    )
 }
 
 /// Detects a safe uploaded image format strictly by magic bytes (JPEG, PNG, WebP).

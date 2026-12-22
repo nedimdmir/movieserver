@@ -3,7 +3,9 @@ use movieserver::library::{parse_media_filename, Category};
 use movieserver::security::{
     canonical_within, detect_image_magic, is_lan_ip, is_loopback_ip, verify_magic_bytes,
 };
-use movieserver::settings::{branding_theme_css, validate_hex_color, BrandingConfig};
+use movieserver::settings::{
+    branding_theme_css, validate_hex_color, validate_splash_animation, BrandingConfig,
+};
 use movieserver::state::AppPersistentState;
 use movieserver::streaming::parse_range_header;
 use movieserver::subtitles::load_sanitized_vtt;
@@ -247,6 +249,11 @@ fn loopback_ip_and_branding_validation() {
     assert!(css.contains("--accent: #e50914;"));
     assert!(css.contains("--bg: #0b0c10;"));
     assert!(!css.contains("display:none"));
+
+    for anim in ["cinema", "zoom", "pulse", "slide", "none"] {
+        assert_eq!(validate_splash_animation(anim).unwrap(), anim);
+    }
+    assert!(validate_splash_animation("bounce; alert(1)").is_err());
 }
 
 #[test]
@@ -383,13 +390,20 @@ async fn end_to_end_http_security_streaming_subtitles_and_pin() {
     assert!(lib_json.get("suspicious_files").is_none());
     let media_id = movies[0]["id"].as_str().unwrap();
 
-    // 5) HTTP Range request returns 206 Partial Content with exact bytes.
+    // 5) Direct navigation download attempt is blocked (403); <video> Range request returns 206 + no-store.
+    let direct_dl_req = format!(
+        "GET /api/stream/{media_id} HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nSec-Fetch-Dest: document\r\nConnection: close\r\n\r\n"
+    );
+    let (dl_head, _) = raw_http_request(addr, &direct_dl_req).await;
+    assert!(dl_head.starts_with("HTTP/1.1 403"), "expected 403, got: {dl_head}");
+
     let stream_req = format!(
-        "GET /api/stream/{media_id} HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nRange: bytes=0-7\r\nConnection: close\r\n\r\n"
+        "GET /api/stream/{media_id} HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nSec-Fetch-Dest: video\r\nRange: bytes=0-7\r\nConnection: close\r\n\r\n"
     );
     let (stream_head, stream_body) = raw_http_request(addr, &stream_req).await;
     assert!(stream_head.starts_with("HTTP/1.1 206"), "got: {stream_head}");
     assert!(stream_head.to_ascii_lowercase().contains("content-range: bytes 0-7/"));
+    assert!(stream_head.to_ascii_lowercase().contains("cache-control: no-store"));
     assert_eq!(stream_body, &mp4_data[..8]);
 
     // 6) Subtitle endpoint returns sanitized WebVTT.
@@ -420,7 +434,7 @@ async fn end_to_end_http_security_streaming_subtitles_and_pin() {
     assert!(String::from_utf8_lossy(&css_body).contains("--accent: #e50914;"));
 
     // 8) Admin studio endpoints work from loopback: update branding, reject fake poster, upload valid PNG & edit metadata.
-    let brand_update = r##"{"app_name":"Aile Sinemasi","tagline":"Hos Geldiniz","accent_color":"#2563eb","splash_duration_ms":1500}"##;
+    let brand_update = r##"{"app_name":"Aile Sinemasi","tagline":"Hos Geldiniz","accent_color":"#2563eb","splash_duration_ms":1500,"splash_animation":"zoom"}"##;
     let brand_post = format!(
         "POST /api/admin/branding HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         brand_update.len(),
@@ -428,6 +442,14 @@ async fn end_to_end_http_security_streaming_subtitles_and_pin() {
     );
     let (bp_head, _) = raw_http_request(addr, &brand_post).await;
     assert!(bp_head.starts_with("HTTP/1.1 200"), "got: {bp_head}");
+
+    let (_, brand_after_body) = raw_http_request(
+        addr,
+        "GET /api/branding HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    let brand_after: serde_json::Value = serde_json::from_slice(&brand_after_body).unwrap();
+    assert_eq!(brand_after["splash_animation"], "zoom");
 
     let (_, updated_css) = raw_http_request(
         addr,
@@ -457,6 +479,25 @@ async fn end_to_end_http_security_streaming_subtitles_and_pin() {
     splash_req.extend_from_slice(valid_png);
     let (sp_head, _) = raw_http_request_bytes(addr, &splash_req).await;
     assert!(sp_head.starts_with("HTTP/1.1 200"), "got: {sp_head}");
+
+    // Upload custom logo and confirm /favicon.ico serves it.
+    let mut logo_req = format!(
+        "POST /api/admin/branding/image/logo HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        valid_png.len()
+    )
+    .into_bytes();
+    logo_req.extend_from_slice(valid_png);
+    let (lg_head, _) = raw_http_request_bytes(addr, &logo_req).await;
+    assert!(lg_head.starts_with("HTTP/1.1 200"), "got: {lg_head}");
+
+    let (fav_head, fav_body) = raw_http_request(
+        addr,
+        "GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(fav_head.starts_with("HTTP/1.1 200"), "got: {fav_head}");
+    assert!(fav_head.to_ascii_lowercase().contains("content-type: image/png"));
+    assert_eq!(fav_body, valid_png);
 
     let mut poster_req = format!(
         "POST /api/admin/media/{media_id}/poster HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",

@@ -67,6 +67,7 @@ struct ServerReady {
     port: u16,
     app_name: String,
     data_dir: PathBuf,
+    state: std::sync::Arc<movieserver::AppState>,
 }
 
 fn show_error_dialog(msg: &str) {
@@ -143,6 +144,7 @@ fn main() {
     }
 
     let (ready_tx, ready_rx) = mpsc::channel::<Result<ServerReady, String>>();
+    let (done_tx, done_rx) = mpsc::channel::<()>();
     #[cfg_attr(not(feature = "desktop"), allow(unused_variables))]
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
 
@@ -221,9 +223,10 @@ fn main() {
                 port: actual_port,
                 app_name,
                 data_dir,
+                state: state.clone(),
             }));
 
-            let app = build_app(state);
+            let app = build_app(state.clone());
             let serve = axum::serve(
                 listener,
                 app.into_make_service_with_connect_info::<SocketAddr>(),
@@ -238,6 +241,8 @@ fn main() {
             if let Err(e) = serve.await {
                 eprintln!("Sunucu hatasi: {e}");
             }
+            state.kill_all_children();
+            let _ = done_tx.send(());
         });
     });
 
@@ -261,18 +266,21 @@ fn main() {
 
     #[cfg(feature = "desktop")]
     {
-        if let Err(e) = run_desktop_window(ready, shutdown_tx) {
+        if let Err(e) = run_desktop_window(ready, shutdown_tx, done_rx) {
             show_error_dialog(&format!("Uygulama penceresi acilamadi: {e}"));
             std::process::exit(1);
         }
         let _ = server_thread.join();
     }
+    #[cfg(not(feature = "desktop"))]
+    let _ = done_rx;
 }
 
 #[cfg(feature = "desktop")]
 fn run_desktop_window(
     ready: ServerReady,
     shutdown_tx: tokio::sync::oneshot::Sender<()>,
+    done_rx: mpsc::Receiver<()>,
 ) -> Result<(), String> {
     use tao::dpi::LogicalSize;
     use tao::event::{Event, WindowEvent};
@@ -301,13 +309,14 @@ fn run_desktop_window(
     let builder = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_url(&url)
         .with_navigation_handler(move |uri| uri.starts_with(&allowed_origin))
+        .with_download_started_handler(|_, _| false)
         .with_devtools(cfg!(debug_assertions));
 
     #[cfg(not(target_os = "linux"))]
-    let _webview = builder.build(&window).map_err(|e| e.to_string())?;
+    let webview = builder.build(&window).map_err(|e| e.to_string())?;
 
     #[cfg(target_os = "linux")]
-    let _webview = {
+    let webview = {
         use tao::platform::unix::WindowExtUnix;
         use wry::WebViewBuilderExtUnix;
         let vbox = window
@@ -316,18 +325,37 @@ fn run_desktop_window(
         builder.build_gtk(vbox).map_err(|e| e.to_string())?
     };
 
+    let state = ready.state;
+    let mut webview = Some(webview);
     let mut shutdown_tx = Some(shutdown_tx);
+    let mut done_rx = Some(done_rx);
+
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        if let Event::WindowEvent {
-            event: WindowEvent::CloseRequested,
-            ..
-        } = event
-        {
-            if let Some(tx) = shutdown_tx.take() {
-                let _ = tx.send(());
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                // 1) Release WebView2 child processes immediately.
+                let _ = webview.take();
+                // 2) Terminate any active FFmpeg transcode/thumbnail processes.
+                state.kill_all_children();
+                // 3) Signal HTTP server to stop and release the LAN port.
+                if let Some(tx) = shutdown_tx.take() {
+                    let _ = tx.send(());
+                }
+                // 4) Wait briefly for graceful HTTP shutdown before exiting.
+                if let Some(rx) = done_rx.take() {
+                    let _ = rx.recv_timeout(Duration::from_millis(300));
+                }
+                *control_flow = ControlFlow::Exit;
             }
-            *control_flow = ControlFlow::Exit;
+            Event::LoopDestroyed => {
+                state.kill_all_children();
+                std::process::exit(0);
+            }
+            _ => {}
         }
     });
 }
