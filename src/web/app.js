@@ -1,7 +1,146 @@
 (() => {
   "use strict";
 
+  const I18N = {
+    tr: {
+      nav_home: "Ana Sayfa", nav_movies: "Filmler", nav_series: "Diziler", nav_videos: "Videolar",
+      search_ph: "Film, dizi, etiket ara...", add_profile: "Yeni profil ekle", rescan: "Klasörü yeniden tara",
+      studio_btn: "Stüdyo", security_btn: "Güvenlik", host_connect_label: "TV / Telefon / Diğer cihazlardan bağlanın:",
+      copy_url: "Adresi Kopyala", host_studio_btn: "Klasör, Kapak & Splash Ayarları", play_btn: "▶ Oynat",
+      details_btn: "Detaylar", episodes_btn: "Bölümler", empty_title: "Henüz medya bulunamadı",
+      empty_desc: "Medya klasörünüze MP4, WebM, MKV veya AVI dosyalarınızı bırakın ve yeniden tara düğmesine basın.",
+      empty_hint: "Bu bilgisayarda çalışıyorsanız Stüdyo düğmesinden istediğiniz film klasörünü tek tıkla seçebilirsiniz.",
+      choose_folder: "Klasör Seç", rescan_now: "Klasörü Şimdi Tara", splash_skip: "Geçmek için tıklayın",
+      pin_title: "Ev İçi Giriş PIN'i", pin_desc: "Devam etmek için sunucuda ayarlanan PIN kodunu girin.",
+      pin_submit: "Giriş Yap", studio_title: "Yönetim Stüdyosu",
+      studio_subtitle: "Yalnızca bu bilgisayardan erişilebilir • Diğer ev cihazları salt-okunur izler",
+      tab_setup: "Bağlantı & Klasör", tab_media: "Medya, Kapak & Etiket", tab_branding: "Splash & Görünüm",
+      tab_shield: "Güvenlik & USB Kalkanı", back_btn: "← Geri", mode_direct: "Doğrudan",
+      mode_copy: "Hızlı Dönüştür", mode_transcode: "Tam Dönüştür", sub_off: "Altyazı Kapalı",
+      next_ep: "Sonraki Bölüm ▶",
+      player_hints: "Boşluk/Enter: Oynat-Duraklat • Sol/Sağ Ok: ±10 sn • F: Tam ekran • M: Sessiz • C: Altyazı • Esc: Çıkış",
+      all_tags: "Tümü", sec_continue: "İzlemeye Devam Et", sec_movies: "Filmler", sec_series: "Diziler",
+      sec_videos: "Videolar", sec_recent: "Yeni Eklenenler", sec_search: "Arama Sonuçları",
+      badge_continue: "İZLEMEYE DEVAM ET", badge_movie: "ÖNE ÇIKAN FİLM", badge_series: "ÖNE ÇIKAN DİZİ",
+      badge_video: "VİDEO", edit_btn: "Düzenle", season_lbl: "Sezon", ep_lbl: "Bölüm", watched_lbl: "İzlendi",
+      tag_prefix: "Etiket", alert_suspicious: "şüpheli dosya engellendi",
+      shield_clean: "Seçili medya klasöründe tehlikeli çalıştırılabilir dosya, betik veya sahte medya imzası tespit edilmedi.",
+      shield_fw_ok: "Windows Çıkış İzolasyonu Aktif", shield_fw_missing: "İzolasyon Kuralı Bulunamadı",
+      shield_fw_os: "İşletim Sistemi Kuralı Gerekli",
+    },
+    en: {
+      nav_home: "Home", nav_movies: "Movies", nav_series: "Series", nav_videos: "Videos",
+      search_ph: "Search movies, series, tags...", add_profile: "Add profile", rescan: "Rescan folder",
+      studio_btn: "Studio", security_btn: "Security", host_connect_label: "Connect from TV / Phone / Other PCs:",
+      copy_url: "Copy URL", host_studio_btn: "Folder, Covers & Splash Settings", play_btn: "▶ Play",
+      details_btn: "Details", episodes_btn: "Episodes", empty_title: "No media found yet",
+      empty_desc: "Add MP4, WebM, MKV or AVI files into your media folder and click rescan.",
+      empty_hint: "On this host PC, use the Studio button to pick any movie folder with one click.",
+      choose_folder: "Choose Folder", rescan_now: "Rescan Folder Now", splash_skip: "Click to skip",
+      pin_title: "Household Login PIN", pin_desc: "Enter the PIN configured on the server to continue.",
+      pin_submit: "Sign In", studio_title: "Admin Studio",
+      studio_subtitle: "Accessible only on this PC • Other devices are view-only",
+      tab_setup: "Connection & Folder", tab_media: "Media, Covers & Tags", tab_branding: "Splash & Appearance",
+      tab_shield: "Security & USB Shield", back_btn: "← Back", mode_direct: "Direct Play",
+      mode_copy: "Fast Remux", mode_transcode: "Full Transcode", sub_off: "Subtitles Off",
+      next_ep: "Next Episode ▶",
+      player_hints: "Space/Enter: Play-Pause • Left/Right: ±10s • F: Fullscreen • M: Mute • C: Subtitles • Esc: Close",
+      all_tags: "All", sec_continue: "Continue Watching", sec_movies: "Movies", sec_series: "Series",
+      sec_videos: "Videos", sec_recent: "Recently Added", sec_search: "Search Results",
+      badge_continue: "CONTINUE WATCHING", badge_movie: "FEATURED MOVIE", badge_series: "FEATURED SERIES",
+      badge_video: "VIDEO", edit_btn: "Edit", season_lbl: "Season", ep_lbl: "Episode", watched_lbl: "Watched",
+      tag_prefix: "Tag", alert_suspicious: "suspicious files blocked",
+      shield_clean: "No dangerous executables, scripts, or fake media headers detected in the selected folder.",
+      shield_fw_ok: "Windows Outbound Isolation Active", shield_fw_missing: "Isolation Rule Missing",
+      shield_fw_os: "OS Firewall Rule Required",
+    },
+    de: {
+      nav_home: "Start", nav_movies: "Filme", nav_series: "Serien", nav_videos: "Videos",
+      search_ph: "Filme, Serien, Tags suchen...", add_profile: "Profil hinzufügen", rescan: "Neu scannen",
+      studio_btn: "Studio", security_btn: "Sicherheit", host_connect_label: "Von TV / Handy / PC verbinden:",
+      copy_url: "URL kopieren", host_studio_btn: "Ordner, Cover & Splash", play_btn: "▶ Abspielen",
+      details_btn: "Details", episodes_btn: "Folgen", empty_title: "Noch keine Medien gefunden",
+      empty_desc: "Lege MP4-, WebM-, MKV- oder AVI-Dateien in deinen Medienordner und scanne erneut.",
+      empty_hint: "Auf diesem PC kannst du im Studio mit einem Klick einen Ordner wählen.",
+      choose_folder: "Ordner wählen", rescan_now: "Jetzt scannen", splash_skip: "Zum Überspringen klicken",
+      pin_title: "Heimnetz-PIN", pin_desc: "Gib die auf dem Server eingestellte PIN ein.",
+      pin_submit: "Anmelden", studio_title: "Verwaltungs-Studio",
+      studio_subtitle: "Nur auf diesem PC verfügbar • Andere Geräte nur ansehen",
+      tab_setup: "Verbindung & Ordner", tab_media: "Medien, Cover & Tags", tab_branding: "Splash & Design",
+      tab_shield: "Sicherheit & USB-Schutz", back_btn: "← Zurück", mode_direct: "Direkt",
+      mode_copy: "Schnell-Remux", mode_transcode: "Transkodieren", sub_off: "Untertitel aus",
+      next_ep: "Nächste Folge ▶",
+      player_hints: "Leertaste: Pause • Links/Rechts: ±10s • F: Vollbild • M: Stumm • C: Untertitel • Esc: Schließen",
+      all_tags: "Alle", sec_continue: "Weiterschauen", sec_movies: "Filme", sec_series: "Serien",
+      sec_videos: "Videos", sec_recent: "Neu hinzugefügt", sec_search: "Suchergebnisse",
+      badge_continue: "WEITERSCHAUEN", badge_movie: "TOP-FILM", badge_series: "TOP-SERIE",
+      badge_video: "VIDEO", edit_btn: "Bearbeiten", season_lbl: "Staffel", ep_lbl: "Folge", watched_lbl: "Gesehen",
+      tag_prefix: "Tag", alert_suspicious: "verdächtige Dateien blockiert",
+      shield_clean: "Keine gefährlichen ausführbaren Dateien, Skripte oder gefälschten Medien erkannt.",
+      shield_fw_ok: "Windows-Isolation aktiv", shield_fw_missing: "Isolationsregel fehlt",
+      shield_fw_os: "OS-Firewall-Regel erforderlich",
+    },
+    fr: {
+      nav_home: "Accueil", nav_movies: "Films", nav_series: "Séries", nav_videos: "Vidéos",
+      search_ph: "Rechercher films, séries, tags...", add_profile: "Ajouter un profil", rescan: "Rescanner",
+      studio_btn: "Studio", security_btn: "Sécurité", host_connect_label: "Connexion TV / Téléphone / PC :",
+      copy_url: "Copier l'URL", host_studio_btn: "Dossier, Affiches & Splash", play_btn: "▶ Lire",
+      details_btn: "Détails", episodes_btn: "Épisodes", empty_title: "Aucun média trouvé",
+      empty_desc: "Ajoutez des fichiers MP4, WebM, MKV ou AVI dans votre dossier puis relancez l'analyse.",
+      empty_hint: "Sur ce PC, utilisez le bouton Studio pour choisir un dossier en un clic.",
+      choose_folder: "Choisir un dossier", rescan_now: "Scanner maintenant", splash_skip: "Cliquer pour passer",
+      pin_title: "Code PIN du foyer", pin_desc: "Entrez le code PIN configuré sur le serveur.",
+      pin_submit: "Connexion", studio_title: "Studio d'administration",
+      studio_subtitle: "Accessible uniquement sur ce PC • Lecture seule sur le réseau",
+      tab_setup: "Connexion & Dossier", tab_media: "Médias, Affiches & Tags", tab_branding: "Splash & Apparence",
+      tab_shield: "Sécurité & Bouclier USB", back_btn: "← Retour", mode_direct: "Direct",
+      mode_copy: "Remux rapide", mode_transcode: "Transcodage complet", sub_off: "Sous-titres off",
+      next_ep: "Épisode suivant ▶",
+      player_hints: "Espace : Pause • Flèches : ±10s • F : Plein écran • M : Muet • C : Sous-titres • Esc : Fermer",
+      all_tags: "Tous", sec_continue: "Reprendre la lecture", sec_movies: "Films", sec_series: "Séries",
+      sec_videos: "Vidéos", sec_recent: "Ajouts récents", sec_search: "Résultats",
+      badge_continue: "REPRENDRE", badge_movie: "FILM À LA UNE", badge_series: "SÉRIE À LA UNE",
+      badge_video: "VIDÉO", edit_btn: "Modifier", season_lbl: "Saison", ep_lbl: "Épisode", watched_lbl: "Vu",
+      tag_prefix: "Tag", alert_suspicious: "fichiers suspects bloqués",
+      shield_clean: "Aucun fichier exécutable, script ou faux média détecté.",
+      shield_fw_ok: "Isolation Windows active", shield_fw_missing: "Règle d'isolation manquante",
+      shield_fw_os: "Règle pare-feu OS requise",
+    },
+    es: {
+      nav_home: "Inicio", nav_movies: "Películas", nav_series: "Series", nav_videos: "Videos",
+      search_ph: "Buscar películas, series, etiquetas...", add_profile: "Añadir perfil", rescan: "Volver a escanear",
+      studio_btn: "Estudio", security_btn: "Seguridad", host_connect_label: "Conectar desde TV / Móvil / PC:",
+      copy_url: "Copiar URL", host_studio_btn: "Carpeta, Portadas y Splash", play_btn: "▶ Reproducir",
+      details_btn: "Detalles", episodes_btn: "Episodios", empty_title: "No se encontraron medios",
+      empty_desc: "Añade archivos MP4, WebM, MKV o AVI a tu carpeta y vuelve a escanear.",
+      empty_hint: "En este PC usa el botón Estudio para elegir cualquier carpeta con un clic.",
+      choose_folder: "Elegir carpeta", rescan_now: "Escanear ahora", splash_skip: "Clic para omitir",
+      pin_title: "PIN del hogar", pin_desc: "Introduce el PIN configurado en el servidor.",
+      pin_submit: "Entrar", studio_title: "Estudio de administración",
+      studio_subtitle: "Solo accesible en este PC • Otros dispositivos solo ven",
+      tab_setup: "Conexión y Carpeta", tab_media: "Medios, Portadas y Etiquetas", tab_branding: "Splash y Apariencia",
+      tab_shield: "Seguridad y Escudo USB", back_btn: "← Volver", mode_direct: "Directo",
+      mode_copy: "Remux rápido", mode_transcode: "Transcodificación", sub_off: "Subtítulos off",
+      next_ep: "Siguiente episodio ▶",
+      player_hints: "Espacio: Pausa • Flechas: ±10s • F: Pantalla completa • M: Silencio • C: Subtítulos • Esc: Cerrar",
+      all_tags: "Todos", sec_continue: "Seguir viendo", sec_movies: "Películas", sec_series: "Series",
+      sec_videos: "Videos", sec_recent: "Añadidos recientemente", sec_search: "Resultados",
+      badge_continue: "SEGUIR VIENDO", badge_movie: "PELÍCULA DESTACADA", badge_series: "SERIE DESTACADA",
+      badge_video: "VIDEO", edit_btn: "Editar", season_lbl: "Temporada", ep_lbl: "Episodio", watched_lbl: "Visto",
+      tag_prefix: "Etiqueta", alert_suspicious: "archivos sospechosos bloqueados",
+      shield_clean: "No se detectaron ejecutables peligrosos, scripts ni medios falsos.",
+      shield_fw_ok: "Aislamiento Windows activo", shield_fw_missing: "Falta regla de aislamiento",
+      shield_fw_os: "Se requiere regla de firewall",
+    },
+  };
+
+  function detectBrowserLang() {
+    const raw = (navigator.language || "tr").slice(0, 2).toLowerCase();
+    return I18N[raw] ? raw : "tr";
+  }
+
   const state = {
+    lang: localStorage.getItem("ms_lang") || detectBrowserLang(),
     branding: {
       app_name: "MOVIESERVER",
       tagline: "Ev Sinema Sunucusu",
@@ -203,7 +342,41 @@
     showSplash._timer = setTimeout(dismiss, ms);
   }
 
+  function t(key) {
+    return (I18N[state.lang] && I18N[state.lang][key]) || I18N.tr[key] || key;
+  }
+
+  function applyLanguage(lang, persist = false) {
+    const valid = I18N[lang] ? lang : "tr";
+    state.lang = valid;
+    if (persist) localStorage.setItem("ms_lang", valid);
+    document.documentElement.lang = valid;
+    const sel = $("lang-select");
+    if (sel) sel.value = valid;
+
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      el.textContent = t(el.dataset.i18n);
+    });
+    document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+      el.setAttribute("placeholder", t(el.dataset.i18nPlaceholder));
+    });
+    document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+      el.setAttribute("title", t(el.dataset.i18nTitle));
+    });
+    if (state.info) {
+      const alertBtn = $("host-shield-alert-btn");
+      const susp = Number(state.info.suspicious_count || 0);
+      if (state.info.is_local_admin && susp > 0) {
+        alertBtn.textContent = `⚠ ${susp} ${t("alert_suspicious")}`;
+      }
+    }
+    if (state.library) render();
+  }
+
   async function bootstrap() {
+    const savedLang = localStorage.getItem("ms_lang");
+    applyLanguage(savedLang || detectBrowserLang(), false);
+
     try {
       const b = await fetch("/api/branding").then((r) => (r.ok ? r.json() : null));
       if (b) {
@@ -211,6 +384,12 @@
         showSplash(false);
       }
     } catch (_) {}
+
+    if (!savedLang) {
+      $("lang-overlay").classList.remove("hidden");
+      const firstBtn = document.querySelector(".lang-pick-btn");
+      if (firstBtn) firstBtn.focus();
+    }
 
     try {
       const auth = await fetch("/api/auth/status").then((r) => r.json());
@@ -248,7 +427,7 @@
     const alertBtn = $("host-shield-alert-btn");
     const susp = Number(info.suspicious_count || 0);
     if (isAdmin && susp > 0) {
-      alertBtn.textContent = `⚠ ${susp} şüpheli dosya engellendi`;
+      alertBtn.textContent = `⚠ ${susp} ${t("alert_suspicious")}`;
       alertBtn.classList.remove("hidden");
     } else {
       alertBtn.classList.add("hidden");
@@ -346,7 +525,7 @@
       const editBtn = document.createElement("button");
       editBtn.type = "button";
       editBtn.className = "card-edit-btn";
-      editBtn.textContent = "Düzenle";
+      editBtn.textContent = t("edit_btn");
       editBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         openStudio("media", item.id);
@@ -429,7 +608,7 @@
       });
       return b;
     };
-    bar.appendChild(mk("Tümü", ""));
+    bar.appendChild(mk(t("all_tags"), ""));
     for (const tag of tags) bar.appendChild(mk(tag, tag));
     bar.classList.remove("hidden");
   }
@@ -452,15 +631,15 @@
       const it = continueItems[0];
       const prog = progressFor(it.id);
       target = { type: "media", item: it };
-      badge = "İZLEMEYE DEVAM ET";
+      badge = t("badge_continue");
       title = it.category === "series" && it.series_name ? it.series_name : it.title;
-      meta = prog ? `${formatTime(prog.position)} konumundan devam et • ${it.extension.toUpperCase()}` : it.extension.toUpperCase();
+      meta = prog ? `${formatTime(prog.position)} • ${it.extension.toUpperCase()}` : it.extension.toUpperCase();
       desc = it.description || "";
       tags = it.tags || [];
     } else if (state.library.movies.length > 0) {
       const it = state.library.movies[0];
       target = { type: "media", item: it };
-      badge = "ÖNE ÇIKAN FİLM";
+      badge = t("badge_movie");
       title = it.title;
       meta = [it.year, it.extension.toUpperCase(), formatBytes(it.size_bytes)].filter(Boolean).join(" • ");
       desc = it.description || "";
@@ -468,13 +647,13 @@
     } else if (state.library.series.length > 0) {
       const s = state.library.series[0];
       target = { type: "series", item: s };
-      badge = "ÖNE ÇIKAN DİZİ";
+      badge = t("badge_series");
       title = s.name;
-      meta = `${s.seasons.length} Sezon • ${s.episode_count} Bölüm`;
+      meta = `${s.seasons.length} ${t("season_lbl")} • ${s.episode_count} ${t("ep_lbl")}`;
     } else if (state.library.videos.length > 0) {
       const it = state.library.videos[0];
       target = { type: "media", item: it };
-      badge = "VİDEO";
+      badge = t("badge_video");
       title = it.title;
       meta = [it.extension.toUpperCase(), formatBytes(it.size_bytes)].filter(Boolean).join(" • ");
       desc = it.description || "";
@@ -512,7 +691,7 @@
       tagsEl.classList.add("hidden");
     }
 
-    $("hero-info-btn").textContent = target.type === "series" ? "Bölümler" : "Detaylar";
+    $("hero-info-btn").textContent = target.type === "series" ? t("episodes_btn") : t("details_btn");
     hero.classList.remove("hidden");
   }
 
@@ -566,8 +745,8 @@
 
     if (state.searchQuery || state.activeTag) {
       const label = state.activeTag
-        ? `Etiket: ${state.activeTag}`
-        : `Arama Sonuçları`;
+        ? `${t("tag_prefix")}: ${state.activeTag}`
+        : t("sec_search");
       const allCards = [
         ...movies.map(createMediaCard),
         ...series.map(createSeriesCard),
@@ -578,18 +757,18 @@
     }
 
     if (state.activeTab === "movies") {
-      addSection(container, `Filmler (${movies.length})`, movies.map(createMediaCard), true);
+      addSection(container, `${t("sec_movies")} (${movies.length})`, movies.map(createMediaCard), true);
     } else if (state.activeTab === "series") {
-      addSection(container, `Diziler (${series.length})`, series.map(createSeriesCard), true);
+      addSection(container, `${t("sec_series")} (${series.length})`, series.map(createSeriesCard), true);
     } else if (state.activeTab === "videos") {
-      addSection(container, `Videolar (${videos.length})`, videos.map(createMediaCard), true);
+      addSection(container, `${t("sec_videos")} (${videos.length})`, videos.map(createMediaCard), true);
     } else {
-      if (cont.length) addSection(container, "İzlemeye Devam Et", cont.map(createMediaCard));
-      if (movies.length) addSection(container, "Filmler", movies.map(createMediaCard));
-      if (series.length) addSection(container, "Diziler", series.map(createSeriesCard));
-      if (videos.length) addSection(container, "Videolar", videos.map(createMediaCard));
+      if (cont.length) addSection(container, t("sec_continue"), cont.map(createMediaCard));
+      if (movies.length) addSection(container, t("sec_movies"), movies.map(createMediaCard));
+      if (series.length) addSection(container, t("sec_series"), series.map(createSeriesCard));
+      if (videos.length) addSection(container, t("sec_videos"), videos.map(createMediaCard));
       const recent = (state.library.recent || []).slice(0, 15);
-      if (recent.length) addSection(container, "Yeni Eklenenler", recent.map(createMediaCard));
+      if (recent.length) addSection(container, t("sec_recent"), recent.map(createMediaCard));
     }
   }
 
@@ -636,15 +815,13 @@
       if (count === 0) {
         box.classList.remove("shield-warn");
         box.classList.add("shield-ok");
-        $("shield-scan-summary").textContent =
-          "Seçili medya klasöründe tehlikeli çalıştırılabilir dosya, betik veya sahte medya imzası tespit edilmedi.";
+        $("shield-scan-summary").textContent = t("shield_clean");
         list.classList.add("hidden");
         warn.classList.add("hidden");
       } else {
         box.classList.remove("shield-ok");
         box.classList.add("shield-warn");
-        $("shield-scan-summary").textContent =
-          `${count} adet şüpheli/tehlikeli dosya tespit edildi ve MovieServer tarafından tamamen engellendi.`;
+        $("shield-scan-summary").textContent = `${count} ${t("alert_suspicious")}`;
         for (const f of s.suspicious_files || []) {
           const li = document.createElement("li");
           li.textContent = `${f.name} — ${f.reason}`;
@@ -657,13 +834,13 @@
       const fwBadge = $("shield-fw-badge");
       fwBadge.classList.remove("pill-ok", "pill-warn");
       if (s.firewall_isolated === true) {
-        fwBadge.textContent = "Windows Çıkış İzolasyonu Aktif";
+        fwBadge.textContent = t("shield_fw_ok");
         fwBadge.classList.add("pill-ok");
       } else if (s.firewall_isolated === false) {
-        fwBadge.textContent = "İzolasyon Kuralı Bulunamadı";
+        fwBadge.textContent = t("shield_fw_missing");
         fwBadge.classList.add("pill-warn");
       } else {
-        fwBadge.textContent = "İşletim Sistemi Kuralı Gerekli";
+        fwBadge.textContent = t("shield_fw_os");
       }
 
       $("shield-fw-rules").textContent = s.firewall_rules || "";
@@ -985,6 +1162,15 @@
   }
 
   /* Wire Events */
+  document.querySelectorAll(".lang-pick-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyLanguage(btn.dataset.lang, true);
+      $("lang-overlay").classList.add("hidden");
+    });
+  });
+  $("lang-select").addEventListener("change", (e) => {
+    applyLanguage(e.target.value, true);
+  });
   $("logo-btn").addEventListener("click", () => {
     state.activeTab = "home";
     state.activeTag = "";

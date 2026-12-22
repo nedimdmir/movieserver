@@ -19,7 +19,23 @@
       <div id="splash-title" class="splash-title">MOVIESERVER</div>
       <p id="splash-tagline" class="splash-tagline">Ev Sinema Sunucusu</p>
       <div class="splash-loader" aria-hidden="true"><div class="splash-loader-bar"></div></div>
-      <span class="splash-skip-hint">Geçmek için tıklayın</span>
+      <span class="splash-skip-hint" data-i18n="splash_skip">Geçmek için tıklayın</span>
+    </div>
+  </div>
+
+  <!-- First-Launch Language Selector Overlay -->
+  <div id="lang-overlay" class="overlay lang-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="lang-title">
+    <div class="dialog-card lang-card">
+      <img src="/assets/logo.png" class="lang-logo" alt="MovieServer">
+      <h2 id="lang-title">Dil Seçin / Choose Language</h2>
+      <p class="muted small-text">Tercihiniz bu cihazda kaydedilir &bull; Saved on this device</p>
+      <div class="lang-grid">
+        <button type="button" class="btn btn-secondary lang-pick-btn" data-lang="tr">Türkçe</button>
+        <button type="button" class="btn btn-secondary lang-pick-btn" data-lang="en">English</button>
+        <button type="button" class="btn btn-secondary lang-pick-btn" data-lang="de">Deutsch</button>
+        <button type="button" class="btn btn-secondary lang-pick-btn" data-lang="fr">Français</button>
+        <button type="button" class="btn btn-secondary lang-pick-btn" data-lang="es">Español</button>
+      </div>
     </div>
   </div>
 
@@ -27,12 +43,12 @@
   <div id="pin-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pin-title">
     <div class="dialog-card pin-card">
       <div id="pin-brand" class="brand pin-brand">MOVIESERVER</div>
-      <h2 id="pin-title">Ev İçi Giriş PIN'i</h2>
-      <p class="muted">Devam etmek için sunucuda ayarlanan PIN kodunu girin.</p>
+      <h2 id="pin-title" data-i18n="pin_title">Ev İçi Giriş PIN'i</h2>
+      <p class="muted" data-i18n="pin_desc">Devam etmek için sunucuda ayarlanan PIN kodunu girin.</p>
       <form id="pin-form">
-        <input id="pin-input" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN kodu" maxlength="32" required>
+        <input id="pin-input" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN" maxlength="32" required>
         <p id="pin-error" class="error-text hidden"></p>
-        <button type="submit" class="btn btn-primary btn-block">Giriş Yap</button>
+        <button type="submit" class="btn btn-primary btn-block" data-i18n="pin_submit">Giriş Yap</button>
       </form>
     </div>
   </div>
@@ -45,21 +61,28 @@
         <span id="brand-text">MOVIESERVER</span>
       </button>
       <nav class="nav-tabs" aria-label="Ana menü">
-        <button type="button" class="nav-btn active" data-tab="home">Ana Sayfa</button>
-        <button type="button" class="nav-btn" data-tab="movies">Filmler</button>
-        <button type="button" class="nav-btn" data-tab="series">Diziler</button>
-        <button type="button" class="nav-btn" data-tab="videos">Videolar</button>
+        <button type="button" class="nav-btn active" data-tab="home" data-i18n="nav_home">Ana Sayfa</button>
+        <button type="button" class="nav-btn" data-tab="movies" data-i18n="nav_movies">Filmler</button>
+        <button type="button" class="nav-btn" data-tab="series" data-i18n="nav_series">Diziler</button>
+        <button type="button" class="nav-btn" data-tab="videos" data-i18n="nav_videos">Videolar</button>
       </nav>
     </div>
     <div class="topbar-right">
-      <input id="search-input" class="search-input" type="search" placeholder="Film, dizi, etiket ara..." aria-label="İçerik ara">
+      <input id="search-input" class="search-input" type="search" placeholder="Film, dizi, etiket ara..." data-i18n-placeholder="search_ph" aria-label="İçerik ara">
+      <select id="lang-select" class="select-ctrl" aria-label="Language / Dil">
+        <option value="tr">TR</option>
+        <option value="en">EN</option>
+        <option value="de">DE</option>
+        <option value="fr">FR</option>
+        <option value="es">ES</option>
+      </select>
       <div class="profile-wrap">
         <select id="profile-select" class="select-ctrl" aria-label="Profil seç"></select>
-        <button type="button" id="add-profile-btn" class="icon-btn" title="Yeni profil ekle" aria-label="Yeni profil ekle">+</button>
+        <button type="button" id="add-profile-btn" class="icon-btn" title="Yeni profil ekle" data-i18n-title="add_profile" aria-label="Yeni profil ekle">+</button>
       </div>
-      <button type="button" id="rescan-btn" class="icon-btn" title="Klasörü yeniden tara" aria-label="Yeniden tara">&#x21BB;</button>
-      <button type="button" id="studio-btn" class="btn btn-primary hidden" aria-label="Yönetim Stüdyosu">Stüdyo</button>
-      <button type="button" id="info-btn" class="btn btn-ghost" aria-label="Bağlantı ve Güvenlik">Güvenlik</button>
+      <button type="button" id="rescan-btn" class="icon-btn" title="Klasörü yeniden tara" data-i18n-title="rescan" aria-label="Yeniden tara">&#x21BB;</button>
+      <button type="button" id="studio-btn" class="btn btn-primary hidden" data-i18n="studio_btn" aria-label="Yönetim Stüdyosu">Stüdyo</button>
+      <button type="button" id="info-btn" class="btn btn-ghost" data-i18n="security_btn" aria-label="Bağlantı ve Güvenlik">Güvenlik</button>
     </div>
   </header>
 
@@ -67,13 +90,13 @@
   <div id="host-bar" class="host-bar hidden">
     <div class="host-bar-left">
       <span class="host-dot" aria-hidden="true"></span>
-      <span class="muted">TV / Telefon / Diğer cihazlardan bağlanın:</span>
+      <span class="muted" data-i18n="host_connect_label">TV / Telefon / Diğer cihazlardan bağlanın:</span>
       <strong id="host-lan-url" class="host-url">-</strong>
-      <button type="button" id="host-copy-btn" class="btn btn-ghost btn-sm">Adresi Kopyala</button>
+      <button type="button" id="host-copy-btn" class="btn btn-ghost btn-sm" data-i18n="copy_url">Adresi Kopyala</button>
     </div>
     <div class="host-bar-right">
       <button type="button" id="host-shield-alert-btn" class="btn btn-danger btn-sm hidden"></button>
-      <button type="button" id="host-studio-btn" class="btn btn-primary btn-sm">Klasör, Kapak &amp; Splash Ayarları</button>
+      <button type="button" id="host-studio-btn" class="btn btn-primary btn-sm" data-i18n="host_studio_btn">Klasör, Kapak &amp; Splash Ayarları</button>
     </div>
   </div>
 
@@ -88,8 +111,8 @@
         <p id="hero-desc" class="hero-desc hidden"></p>
         <div id="hero-tags" class="tag-list hidden"></div>
         <div class="hero-actions">
-          <button type="button" id="hero-play-btn" class="btn btn-primary">&#x25B6; Oynat</button>
-          <button type="button" id="hero-info-btn" class="btn btn-secondary">Detaylar</button>
+          <button type="button" id="hero-play-btn" class="btn btn-primary" data-i18n="play_btn">&#x25B6; Oynat</button>
+          <button type="button" id="hero-info-btn" class="btn btn-secondary" data-i18n="details_btn">Detaylar</button>
         </div>
       </div>
     </section>
@@ -98,12 +121,12 @@
 
     <div id="sections-container" class="sections-container"></div>
     <div id="empty-state" class="empty-state hidden">
-      <h2>Henüz medya bulunamadı</h2>
-      <p>Medya klasörünüze MP4, WebM, MKV veya AVI dosyalarınızı bırakın ve yeniden tara düğmesine basın.</p>
-      <p class="muted">Bu bilgisayarda çalışıyorsanız <strong>Stüdyo</strong> düğmesinden istediğiniz film klasörünü tek tıkla seçebilirsiniz.</p>
+      <h2 data-i18n="empty_title">Henüz medya bulunamadı</h2>
+      <p data-i18n="empty_desc">Medya klasörünüze MP4, WebM, MKV veya AVI dosyalarınızı bırakın ve yeniden tara düğmesine basın.</p>
+      <p class="muted" data-i18n="empty_hint">Bu bilgisayarda çalışıyorsanız Stüdyo düğmesinden istediğiniz film klasörünü tek tıkla seçebilirsiniz.</p>
       <div class="empty-actions">
-        <button type="button" id="empty-studio-btn" class="btn btn-primary hidden">Klasör Seç</button>
-        <button type="button" id="empty-rescan-btn" class="btn btn-secondary">Klasörü Şimdi Tara</button>
+        <button type="button" id="empty-studio-btn" class="btn btn-primary hidden" data-i18n="choose_folder">Klasör Seç</button>
+        <button type="button" id="empty-rescan-btn" class="btn btn-secondary" data-i18n="rescan_now">Klasörü Şimdi Tara</button>
       </div>
     </div>
   </main>
@@ -128,17 +151,17 @@
     <div class="dialog-card studio-card">
       <div class="dialog-header">
         <div>
-          <h2 id="studio-title">Yönetim Stüdyosu</h2>
-          <p class="muted">Yalnızca bu bilgisayardan erişilebilir &bull; Diğer ev cihazları salt-okunur izler</p>
+          <h2 id="studio-title" data-i18n="studio_title">Yönetim Stüdyosu</h2>
+          <p class="muted" data-i18n="studio_subtitle">Yalnızca bu bilgisayardan erişilebilir • Diğer ev cihazları salt-okunur izler</p>
         </div>
         <button type="button" id="studio-close-btn" class="icon-btn" aria-label="Kapat">&#x2715;</button>
       </div>
 
       <div class="studio-tabs">
-        <button type="button" class="btn btn-primary studio-tab" data-stab="setup">Bağlantı &amp; Klasör</button>
-        <button type="button" class="btn btn-ghost studio-tab" data-stab="media">Medya, Kapak &amp; Etiket</button>
-        <button type="button" class="btn btn-ghost studio-tab" data-stab="branding">Splash &amp; Görünüm</button>
-        <button type="button" class="btn btn-ghost studio-tab" data-stab="shield">Güvenlik &amp; USB Kalkanı</button>
+        <button type="button" class="btn btn-primary studio-tab" data-stab="setup" data-i18n="tab_setup">Bağlantı &amp; Klasör</button>
+        <button type="button" class="btn btn-ghost studio-tab" data-stab="media" data-i18n="tab_media">Medya, Kapak &amp; Etiket</button>
+        <button type="button" class="btn btn-ghost studio-tab" data-stab="branding" data-i18n="tab_branding">Splash &amp; Görünüm</button>
+        <button type="button" class="btn btn-ghost studio-tab" data-stab="shield" data-i18n="tab_shield">Güvenlik &amp; USB Kalkanı</button>
       </div>
 
       <!-- Tab 1: Connection & Folder -->
@@ -463,22 +486,22 @@
   <!-- Fullscreen Video Player Overlay -->
   <div id="player-overlay" class="player-overlay hidden" role="dialog" aria-modal="true" aria-label="Video oynatıcı">
     <div class="player-topbar">
-      <button type="button" id="player-back-btn" class="btn btn-ghost">&#x2190; Geri</button>
+      <button type="button" id="player-back-btn" class="btn btn-ghost" data-i18n="back_btn">&#x2190; Geri</button>
       <div class="player-heading">
         <span id="player-title"></span>
         <span id="player-subtitle-meta" class="muted"></span>
       </div>
       <div class="player-controls-top">
         <select id="player-mode-select" class="select-ctrl" aria-label="Oynatma modu">
-          <option value="direct">Doğrudan</option>
-          <option value="copy">Hızlı Dönüştür</option>
-          <option value="transcode">Tam Dönüştür</option>
+          <option value="direct" data-i18n="mode_direct">Doğrudan</option>
+          <option value="copy" data-i18n="mode_copy">Hızlı Dönüştür</option>
+          <option value="transcode" data-i18n="mode_transcode">Tam Dönüştür</option>
         </select>
         <select id="player-sub-select" class="select-ctrl" aria-label="Altyazı seç">
-          <option value="-1">Altyazı Kapalı</option>
+          <option value="-1" data-i18n="sub_off">Altyazı Kapalı</option>
         </select>
         <button type="button" id="player-sub-size-btn" class="btn btn-ghost" title="Altyazı boyutu">Aa</button>
-        <button type="button" id="player-next-btn" class="btn btn-primary hidden">Sonraki Bölüm &#x25B6;</button>
+        <button type="button" id="player-next-btn" class="btn btn-primary hidden" data-i18n="next_ep">Sonraki Bölüm &#x25B6;</button>
         <button type="button" id="player-fs-btn" class="icon-btn" title="Tam ekran" aria-label="Tam ekran">&#x26F6;</button>
       </div>
     </div>
@@ -486,7 +509,7 @@
       <video id="video-el" controls playsinline preload="metadata" crossorigin="same-origin" controlsList="nodownload" disablePictureInPicture class="sub-size-md"></video>
       <div id="player-notice" class="player-notice hidden"></div>
     </div>
-    <div class="player-hints muted">
+    <div class="player-hints muted" data-i18n="player_hints">
       Boşluk/Enter: Oynat-Duraklat &bull; Sol/Sağ Ok: ±10 sn &bull; F: Tam ekran &bull; M: Sessiz &bull; C: Altyazı &bull; Esc: Çıkış
     </div>
   </div>

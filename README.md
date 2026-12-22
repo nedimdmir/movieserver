@@ -1,87 +1,63 @@
-# MovieServer
+<div align="center">
+  <img src="assets/logo.png" width="110" alt="MovieServer Logo">
+  <h1>MovieServer</h1>
+  <p><strong>Self-hosted, Netflix-style home media server &amp; native desktop app built in Rust — single executable for Windows, macOS &amp; Linux.</strong></p>
+  <p>
+    <a href="https://github.com/nedimdmir/movieserver/releases/latest"><img src="https://img.shields.io/github/v/release/nedimdmir/movieserver?style=flat-square&color=e50914" alt="Latest Release"></a>
+    <a href="https://github.com/nedimdmir/movieserver/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/nedimdmir/movieserver/ci.yml?branch=main&style=flat-square" alt="CI"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/nedimdmir/movieserver?style=flat-square" alt="MIT License"></a>
+    <img src="https://img.shields.io/badge/Rust-Single%20Binary-orange?style=flat-square&logo=rust" alt="Rust">
+    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square" alt="Platforms">
+  </p>
+  <p>
+    <a href="https://github.com/nedimdmir/movieserver/releases/latest"><strong>⬇️ Download</strong></a> &bull;
+    <a href="README.tr.md">🇹🇷 Türkçe Dokümantasyon</a> &bull;
+    <a href="SECURITY.md">🛡️ Security Guide</a>
+  </p>
+</div>
 
-Ev ağında çalışan, **tek dosyalı (single binary)**, **Rust** ile yazılmış, **Netflix tarzı** ve **güvenlik odaklı** ev medya sunucusu. Windows, Linux ve macOS'ta ek kurulum olmadan çalışır; TV, telefon, tablet ve diğer bilgisayarlardan yalnızca tarayıcı ile yerel IP üzerinden erişilir.
+---
 
-## Öne Çıkan Özellikler
+**MovieServer** is an ultra-lightweight, privacy-first **self-hosted home media server** and **offline Plex / Jellyfin alternative** written in **Rust**. Drop your movies, TV shows, and personal videos into a folder and stream them over your local Wi-Fi/LAN in a **Netflix-style browser UI** on any **Smart TV, phone, tablet, or PC** — with zero accounts, zero cloud telemetry, and zero installation.
 
-- **Tek Tıkla Gerçek Masaüstü Uygulaması:** `movieserver.exe` (veya Linux/macOS binary) dosyasına çift tıklayın; **CMD penceresi ve harici tarayıcı açılmaz**, özel logolu kendi uygulama penceresi doğrudan açılır. Sunucu/NAS için `--headless` modu da desteklenir.
-- **Yönetim Stüdyosu (Yalnızca Ana Bilgisayarda):**
-  - **Bağlantı & Klasör:** TV/telefon için yerel IP adresini tek tıkla kopyalayın, görsel klasör seçici ile film klasörünüzü seçin.
-  - **Medya, Kapak & Etiket Düzenleyici:** Her film/dizi/video için başlık, yıl, kategori, etiket, açıklama ve özel kapak görseli (JPG/PNG/WebP) yükleyin.
-  - **Splash & Görünüm Özelleştirme:** Uygulama adı, alt başlık, vurgu/arka plan rengi, açılış (splash) ekranı süresi, özel splash görseli ve logo yükleyin.
-- **Netflix Tarzı & Smart TV Uyumlu Arayüz:** Ana sayfa vitrini, etiket filtreleri, kategoriler, anlık arama ve TV kumandası (ok tuşları) odak navigasyonu.
-- **Aynı Anda Birden Fazla Cihaz:** HTTP Range (`206 Partial Content`) desteğiyle hızlı ileri/geri sarma ve paralel yayın.
-- **Opsiyonel FFmpeg Desteği:** Sistemde `ffmpeg` kuruluysa MKV/AVI/MOV/TS dosyalarını otomatik transmux/transcode eder ve eksik kapak resimlerini üretir.
-- **Türkçe Altyazı Desteği:** `.srt` ve `.vtt` dosyalarını otomatik algılar, Windows-1254 (Türkçe ANSI) ve UTF-8 kodlamalarını destekler, `<script>` gibi zararlı etiketleri temizler.
-- **Çoklu Profil & İzlemeye Devam Et:** Evdeki her cihaz/kişi için ayrı profil ve kaldığı yerden devam etme.
-- **Derinlemesine Savunma (Güvenlik):** Yalnızca LAN IP kabulü, ağ cihazları için salt-okunur sunum, `/api/admin/*` uç noktalarının yalnızca `localhost` üzerinden çalışması, uzantı + sihirli bayt doğrulaması (sahte EXE/HTML/SVG reddedilir), sıkı CSP, symlink/path traversal engeli, opsiyonel ev içi PIN ve SHA-256 doğrulama.
+## Download Single Executable
 
-Ağ/bilgisayar izolasyonu ve virüs korumasının sınırları hakkında **mutlaka** [SECURITY.md](SECURITY.md) dosyasını okuyun.
+No installers, no databases, no external assets. Everything (logo, icons, web UI, desktop window, and security shield) is embedded inside one standalone binary:
 
-## Hızlı Başlangıç (Tek Tıkla)
-
-1. Release sayfasından işletim sisteminize uygun tek dosyayı indirin (veya kaynak koddan derleyin).
-2. Dosyaya **çift tıklayın** (`movieserver.exe` / `./movieserver`). CMD veya harici tarayıcı açılmadan **MovieServer uygulama penceresi** doğrudan açılır.
-3. Üstteki **Stüdyo** düğmesinden:
-   - **Bağlantı & Klasör:** Bilgisayarınızdaki film klasörünü seçin (**Kaydet ve Yeniden Tara**).
-   - **Medya, Kapak & Etiket:** Her içeriğin kapak resmini, başlığını, etiketlerini ve açıklamasını doldurun.
-   - **Splash & Görünüm:** Açılış ekranı görselini, logosunu, başlığını ve renklerini özelleştirin.
-4. Ekranda gösterilen `http://<YEREL_IP>:8080` adresini Smart TV, telefon veya diğer bilgisayarın tarayıcısına yazarak izlemeye başlayın.
-
-İsterseniz klasörünüzü şu klasik yapıda da düzenleyebilirsiniz:
-```text
-media/
-  Filmler/
-    Inception.2010.mp4
-    Inception.2010.tr.srt
-    Inception.2010.jpg
-  Diziler/
-    Dark/
-      Dark.S01E01.mp4
-      Dark.S01E01.tr.srt
-      poster.jpg
-  Videolar/
-    Tatil.2025.mp4
-```
-
-## Komut Satırı Seçenekleri
-
-| Seçenek | Varsayılan | Açıklama |
+| Platform | Binary | Notes |
 |---|---|---|
-| `--host <IP>` | `0.0.0.0` | Dinlenecek ağ adresi |
-| `--port <PORT>` | `8080` | Sunucu portu |
-| `--media-dir <YOL>` | `./media` | Film/dizi/video klasörü |
-| `--data-dir <YOL>` | `./.movieserver-data` | Profil/izleme durumu ve küçük resim klasörü |
-| `--pin <PIN>` | Kapalı | İsteğe bağlı ev içi giriş PIN'i (4-32 karakter) |
-| `--max-transcodes <N>` | `2` | Eş zamanlı FFmpeg dönüşüm limiti |
-| `--max-connections <N>` | `64` | Eş zamanlı maksimum bağlantı |
-| `--rescan-secs <SN>` | `300` | Otomatik klasör tarama aralığı |
-| `--allow-non-lan` | Kapalı | Yerel ağ dışı IP'lere izin ver (önerilmez) |
-| `--headless` | Kapalı | Pencere açmadan arka plan / sunucu modunda çalıştır |
-| `--no-open` | Kapalı | `--headless` için takma ad |
-| `--print-firewall-rules` | — | Windows/Linux/macOS güvenlik duvarı kurallarını yazdır |
-| `-V, --version` | — | Sürüm ve çalışan binary SHA-256 özetini yazdır |
+| **Windows (x64)** | [`movieserver-windows-x86_64.exe`](https://github.com/nedimdmir/movieserver/releases/latest) | Static CRT, zero CMD window, embedded icon, WebView2 desktop app |
+| **macOS (Apple Silicon)** | [`movieserver-macos-arm64`](https://github.com/nedimdmir/movieserver/releases/latest) | Native WKWebView desktop window (M1–M4) |
+| **macOS (Intel x64)** | [`movieserver-macos-x86_64`](https://github.com/nedimdmir/movieserver/releases/latest) | Native WKWebView desktop window |
+| **Linux (x64)** | [`movieserver-linux-x86_64`](https://github.com/nedimdmir/movieserver/releases/latest) | Native WebKitGTK desktop window (or build `--no-default-features` for headless) |
 
-## Kaynak Koddan Derleme
+Verify downloads against `SHA256SUMS.txt` on each release page.
 
-```bash
-cargo build --release
-```
+## Key Features
 
-Çıktı tek dosya olarak `target/release/movieserver` (`movieserver.exe`) konumunda oluşur.
+- **One-Click Native Desktop App:** Double-click and go — no terminal window or external browser opens on your host PC. Closing the window cleanly terminates the HTTP server, WebView, and every active `ffmpeg` child process.
+- **First-Launch Language Selector:** Choose between **Turkish, English, German, French, and Spanish** on first launch in both the desktop app and every connected browser (saved per device).
+- **Netflix-Style & Smart TV UI:** Hero spotlight, Continue Watching, Movies/Series/Videos carousels, tag filtering, instant search, multi-profile watch progress, and full D-Pad / arrow-key remote navigation.
+- **Host-Only Admin Studio (`localhost` only):**
+  - **Connection & Folder Picker:** Big copyable LAN URL for TVs/phones plus a visual folder browser (no typing required).
+  - **Metadata, Covers & Tags:** Edit title, year, category, series/season/episode, tags, description, and upload custom JPG/PNG/WebP posters.
+  - **Custom Splash & Branding:** Personalize app name, tagline, accent/background colors, logo (also served as `/favicon.ico` to all browsers), splash image, duration, and **splash animation** (`cinema`, `zoom`, `pulse`, `slide`, `none`).
+  - **Security & USB Shield:** Detects dangerous files on untrusted USB drives (`autorun.inf`, `.exe`, `.bat`, `.ps1`, `.lnk`, `.scr`, etc.) purely by filename without opening them, checks Windows outbound LAN firewall status, and provides copy-pasteable isolation + USB AutoRun disable commands.
+- **View-Only / Anti-Download Hardening:** LAN devices are strictly read-only. Direct navigation download attempts (`Sec-Fetch-Dest: document|iframe|object|embed`) return `403`, streams send `Cache-Control: no-store` and `Content-Disposition: inline`, `<video>` uses `controlsList="nodownload"` + `disablePictureInPicture`, right-click saving is blocked, and desktop WebView downloads are disabled.
+- **Fast LAN Streaming:** `256 KiB` HTTP Range (`206 Partial Content`) streaming, single-handle async magic-byte verification, zero-clone `Arc<Library>` API responses, and optional `ffmpeg` transmux/transcode for MKV/AVI/MOV/TS files.
+- **Defense-in-Depth Security:** LAN-only IP allowlist (blocks public IPs by default), strict CSP with zero inline scripts/styles, XSS-sanitized `.srt`/`.vtt` subtitles (UTF-8 & Windows-1254), path traversal & symlink containment, magic-byte validation on every media/image file, optional household PIN, and zero outbound network calls.
 
-## Hazır İkili Dosyalar (Windows / Linux / macOS)
+## Quick Start
 
-GitHub deposuna `v*` etiketi (`git tag v0.1.0 && git push --tags`) gönderildiğinde GitHub Actions otomatik olarak şu dosyaları üretir:
+### 1. Desktop (Single Click)
+1. Download the binary for your OS from [Releases](https://github.com/nedimdmir/movieserver/releases/latest).
+2. Double-click it (`movieserver.exe` / `./movieserver`).
+3. Pick your language, open **Studio → Connection & Folder**, select your media folder, and customize posters, tags, logo, or splash screen.
+4. Enter the displayed `http://<LAN_IP>:8080` address in any Smart TV, phone, tablet, or PC browser on your home network.
 
-- `movieserver-windows-x86_64.exe`
-- `movieserver-linux-x86_64`
-- `movieserver-macos-arm64`
-- `movieserver-macos-x86_64`
-- `SHA256SUMS.txt`
+*(Optional folder layout for automatic organization: `media/Movies`, `media/Series/Show/Show.S01E01.mp4`, `media/Videos`.)*
 
-## Docker (İzole Çalıştırma)
-
+### 2. Docker (Hardened Headless Mode)
 ```bash
 docker build -t movieserver .
 docker run -d --name movieserver \
@@ -93,3 +69,37 @@ docker run -d --name movieserver \
   -v /path/to/data:/data \
   movieserver
 ```
+
+### 3. Build From Source
+```bash
+# Desktop app (requires libwebkit2gtk-4.1-dev libgtk-3-dev on Linux)
+cargo build --release
+
+# Headless server only (no GUI dependencies)
+cargo build --release --no-default-features
+```
+
+## CLI Options
+
+| Flag | Default | Description |
+|---|---|---|
+| `--host <IP>` | `0.0.0.0` | Bind address |
+| `--port <PORT>` | `8080` | Server port (auto-tries `8081..=8099` if busy) |
+| `--media-dir <PATH>` | `./media` | Movies/series/videos directory |
+| `--data-dir <PATH>` | `./.movieserver-data` | Settings, posters, WebView cache, and watch state |
+| `--pin <PIN>` | Off | Optional household login PIN (4–32 chars) |
+| `--max-transcodes <N>` | `2` | Max concurrent FFmpeg transcode jobs |
+| `--max-connections <N>` | `64` | Max concurrent HTTP connections |
+| `--rescan-secs <SEC>` | `300` | Automatic library rescan interval |
+| `--allow-non-lan` | Off | Allow non-LAN client IPs (not recommended) |
+| `--headless` | Off | Run without opening a desktop window |
+| `--print-firewall-rules` | — | Print Windows/Linux/macOS isolation & USB AutoRun rules |
+| `-V, --version` | — | Print version and binary SHA-256 hash |
+
+## Security Note
+
+No single user-space application can contain malware if an infected host OS executes an untrusted USB payload with user/admin privileges. Read [SECURITY.md](SECURITY.md) for the honest threat model and copy-pasteable OS firewall, USB AutoRun disable, non-admin account, and router VLAN / Guest Wi-Fi isolation steps.
+
+## Contributing & License
+
+Issues and pull requests are welcome! Licensed under the [MIT License](LICENSE).

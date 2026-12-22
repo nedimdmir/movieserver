@@ -340,7 +340,10 @@ async fn end_to_end_http_security_streaming_subtitles_and_pin() {
     assert!(head_lower.contains("x-frame-options: deny"));
     assert!(head_lower.contains("x-download-options: noopen"));
     assert!(head_lower.contains("x-permitted-cross-domain-policies: none"));
-    assert!(String::from_utf8_lossy(&body).contains("MOVIESERVER"));
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("MOVIESERVER"));
+    assert!(html.contains("id=\"lang-overlay\""));
+    assert!(html.contains("id=\"lang-select\""));
 
     // 2) Protected API returns 401 before PIN login.
     let (unauth_head, _) = raw_http_request(
