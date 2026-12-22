@@ -1,10 +1,11 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use crate::security::{canonical_within, hex_encode, verify_magic_bytes, verify_subtitle_file};
+use crate::settings::AppSettings;
 use crate::state::now_unix_secs;
 
 const MAX_SCAN_DEPTH: usize = 10;
@@ -12,7 +13,7 @@ const VIDEO_EXTS: &[&str] = &["mp4", "m4v", "webm", "mkv", "avi", "mov", "ts", "
 const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp"];
 const SUB_EXTS: &[&str] = &["srt", "vtt"];
 
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Category {
     Movie,
@@ -44,6 +45,8 @@ pub struct MediaItem {
     pub size_bytes: u64,
     pub modified_ts: u64,
     pub has_poster: bool,
+    pub tags: Vec<String>,
+    pub description: Option<String>,
     pub subtitles: Vec<SubtitleTrack>,
     #[serde(skip_serializing)]
     pub path: PathBuf,
@@ -74,6 +77,7 @@ pub struct Library {
     pub series: Vec<SeriesGroup>,
     pub videos: Vec<MediaItem>,
     pub recent: Vec<MediaItem>,
+    pub tags: Vec<String>,
     pub scanned_at: u64,
     pub rejected_count: usize,
 }
@@ -98,12 +102,20 @@ pub fn is_browser_native(ext: &str) -> bool {
     matches!(ext, "mp4" | "m4v" | "webm")
 }
 
+fn has_custom_poster(data_dir: &Path, id: &str) -> bool {
+    let dir = data_dir.join("posters");
+    ["jpg", "png", "webp"]
+        .iter()
+        .any(|ext| dir.join(format!("{id}.{ext}")).is_file())
+}
+
 /// Scans `canonical_root` recursively, validating every media file, poster, and subtitle.
-pub fn scan_library(canonical_root: &Path) -> Library {
+pub fn scan_library(canonical_root: &Path, settings: &AppSettings, data_dir: &Path) -> Library {
     let mut lib = Library {
         scanned_at: now_unix_secs(),
         ..Default::default()
     };
+    let mut all_tags: BTreeSet<String> = BTreeSet::new();
 
     let mut files: Vec<PathBuf> = Vec::new();
     collect_files(canonical_root, canonical_root, 0, &mut files);
@@ -206,7 +218,7 @@ pub fn scan_library(canonical_root: &Path) -> Library {
         let poster_path = find_poster(&parent_dir, &stem_lower, &dir_images);
         let subtitles = find_subtitles(&parent_dir, &stem_lower, &dir_subs);
 
-        let item = MediaItem {
+        let mut item = MediaItem {
             id: id.clone(),
             title: parsed.title,
             year: parsed.year,
@@ -219,11 +231,45 @@ pub fn scan_library(canonical_root: &Path) -> Library {
             mime: mime.to_string(),
             size_bytes: meta.len(),
             modified_ts,
-            has_poster: poster_path.is_some(),
+            has_poster: poster_path.is_some() || has_custom_poster(data_dir, &id),
+            tags: Vec::new(),
+            description: None,
             subtitles,
             path: safe_path,
             poster_path,
         };
+
+        if let Some(ov) = settings.overrides.get(&id) {
+            if let Some(t) = &ov.title {
+                if !t.trim().is_empty() {
+                    item.title = t.trim().to_string();
+                }
+            }
+            if ov.year.is_some() {
+                item.year = ov.year;
+            }
+            if let Some(cat) = ov.category {
+                item.category = cat;
+            }
+            if ov.series_name.is_some() {
+                item.series_name = ov.series_name.clone();
+            }
+            if ov.season.is_some() {
+                item.season = ov.season;
+            }
+            if ov.episode.is_some() {
+                item.episode = ov.episode;
+            }
+            if !ov.tags.is_empty() {
+                item.tags = ov.tags.clone();
+                for tag in &item.tags {
+                    all_tags.insert(tag.clone());
+                }
+            }
+            if ov.description.is_some() {
+                item.description = ov.description.clone();
+            }
+        }
 
         lib.items.insert(id, item.clone());
 
@@ -293,6 +339,7 @@ pub fn scan_library(canonical_root: &Path) -> Library {
     recent.sort_by(|a, b| b.modified_ts.cmp(&a.modified_ts));
     recent.truncate(20);
     lib.recent = recent;
+    lib.tags = all_tags.into_iter().collect();
 
     lib
 }

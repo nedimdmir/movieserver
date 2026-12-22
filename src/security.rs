@@ -21,6 +21,15 @@ pub const MAX_SUBTITLE_BYTES: u64 = 5 * 1024 * 1024;
 const GENERAL_LIMIT_PER_MIN: u32 = 300;
 const LOGIN_LIMIT_PER_MIN: u32 = 10;
 
+/// Returns true only for loopback addresses (`127.0.0.0/8`, `::1`, and IPv4-mapped `::ffff:127.x.x.x`).
+pub fn is_loopback_ip(ip: IpAddr) -> bool {
+    let normalized = match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
+        IpAddr::V4(_) => ip,
+    };
+    normalized.is_loopback()
+}
+
 /// Returns true only for loopback, RFC1918 IPv4, IPv6 unique local, and IPv6 link-local addresses.
 /// IPv4-mapped IPv6 addresses (e.g. `::ffff:192.168.1.5`) are unwrapped before checking.
 pub fn is_lan_ip(ip: IpAddr) -> bool {
@@ -170,6 +179,28 @@ pub fn verify_magic_bytes(path: &Path, ext: &str) -> Result<&'static str, &'stat
         }
         _ => Err("unsupported extension"),
     }
+}
+
+/// Detects a safe uploaded image format strictly by magic bytes (JPEG, PNG, WebP).
+/// Explicitly rejects SVG, HTML, executables, archives, and empty payloads.
+pub fn detect_image_magic(bytes: &[u8]) -> Result<(&'static str, &'static str), &'static str> {
+    if bytes.is_empty() {
+        return Err("empty image");
+    }
+    let head = &bytes[..bytes.len().min(32)];
+    if has_dangerous_header(head) {
+        return Err("rejected dangerous image signature");
+    }
+    if bytes.len() >= 3 && bytes[..3] == [0xFF, 0xD8, 0xFF] {
+        return Ok(("jpg", "image/jpeg"));
+    }
+    if bytes.len() >= 8 && bytes[..8] == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] {
+        return Ok(("png", "image/png"));
+    }
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Ok(("webp", "image/webp"));
+    }
+    Err("only JPG, PNG, and WebP images are supported")
 }
 
 fn is_iso_bmff_box(tag: &[u8]) -> bool {
@@ -442,6 +473,14 @@ pub async fn security_middleware(
     }
 
     let path = req.uri().path().to_string();
+
+    // Admin endpoints are strictly host/loopback-only ALWAYS (even with --allow-non-lan).
+    if path.starts_with("/api/admin/") && !is_loopback_ip(ip) {
+        let mut resp = (StatusCode::FORBIDDEN, "Admin access is host-only").into_response();
+        attach_security_headers(&mut resp);
+        return resp;
+    }
+
     let rate_ok = if path == "/api/auth/login" {
         state.rate_limiter.allow_login(ip)
     } else {
@@ -460,12 +499,14 @@ pub async fn security_middleware(
         return resp;
     };
 
-    // Enforce PIN session cookie on all /api/* endpoints except auth bootstrap.
+    // Enforce PIN session cookie on /api/* except auth bootstrap and public branding (splash/theme).
     if let Some(auth) = &state.auth {
         if path.starts_with("/api/")
             && path != "/api/auth/status"
             && path != "/api/auth/login"
             && path != "/api/auth/logout"
+            && path != "/api/branding"
+            && !path.starts_with("/api/branding/")
             && !auth.is_request_authenticated(req.headers())
         {
             let mut resp = (StatusCode::UNAUTHORIZED, "PIN required").into_response();

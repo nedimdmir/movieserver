@@ -4,10 +4,14 @@ use std::path::PathBuf;
 pub struct Config {
     pub host: String,
     pub port: u16,
+    pub port_explicit: bool,
     pub media_dir: PathBuf,
+    pub media_dir_explicit: bool,
     pub data_dir: PathBuf,
+    pub data_dir_explicit: bool,
     pub pin: Option<String>,
     pub allow_non_lan: bool,
+    pub no_open: bool,
     pub max_transcodes: usize,
     pub max_connections: usize,
     pub rescan_interval_secs: u64,
@@ -18,10 +22,14 @@ impl Default for Config {
         Self {
             host: "0.0.0.0".to_string(),
             port: 8080,
+            port_explicit: false,
             media_dir: PathBuf::from("media"),
+            media_dir_explicit: false,
             data_dir: PathBuf::from(".movieserver-data"),
+            data_dir_explicit: false,
             pin: None,
             allow_non_lan: false,
+            no_open: false,
             max_transcodes: 2,
             max_connections: 64,
             rescan_interval_secs: 300,
@@ -51,6 +59,7 @@ where
             "-V" | "--version" => return Ok(CliAction::Version),
             "--print-firewall-rules" => print_fw = true,
             "--allow-non-lan" => cfg.allow_non_lan = true,
+            "--no-open" => cfg.no_open = true,
             "--host" => {
                 cfg.host = iter.next().ok_or("--host requires a value")?;
             }
@@ -62,14 +71,17 @@ where
                 if cfg.port == 0 {
                     return Err("Port must be between 1 and 65535".to_string());
                 }
+                cfg.port_explicit = true;
             }
             "--media-dir" => {
                 let val = iter.next().ok_or("--media-dir requires a value")?;
                 cfg.media_dir = PathBuf::from(val);
+                cfg.media_dir_explicit = true;
             }
             "--data-dir" => {
                 let val = iter.next().ok_or("--data-dir requires a value")?;
                 cfg.data_dir = PathBuf::from(val);
+                cfg.data_dir_explicit = true;
             }
             "--pin" => {
                 let val = iter.next().ok_or("--pin requires a value")?;
@@ -136,6 +148,7 @@ SECENEKLER:
   --max-connections <N>    Maksimum es zamanli baglanti (varsayilan: 64)
   --rescan-secs <SN>       Otomatik klasor tarama araligi (varsayilan: 300)
   --allow-non-lan          Yerel ag (LAN) disi IP'lere izin ver (onerilmez)
+  --no-open                Baslangicta tarayiciyi otomatik acma
   --print-firewall-rules   Windows/Linux/macOS guvenlik duvari kurallarini yazdir
   -V, --version            Surum ve SHA-256 ozet bilgisini yazdir
   -h, --help               Bu yardim metnini goster

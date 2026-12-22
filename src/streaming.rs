@@ -70,7 +70,8 @@ pub async fn stream_media_handler(
     };
 
     // Re-verify path containment and magic bytes at serve time (mitigates TOCTOU file swaps).
-    let Some(safe_path) = canonical_within(&state.canonical_media_dir, &item.path) else {
+    let canon_root = state.canonical_media_dir.read().await.clone();
+    let Some(safe_path) = canonical_within(&canon_root, &item.path) else {
         return (StatusCode::FORBIDDEN, "Invalid media path").into_response();
     };
     let Ok(mime) = verify_magic_bytes(&safe_path, &item.extension) else {
@@ -135,6 +136,24 @@ pub async fn poster_handler(
         return (StatusCode::BAD_REQUEST, "Invalid media id").into_response();
     }
 
+    // 0) Serve custom uploaded poster (works for both media IDs and series IDs).
+    let custom_dir = state.config.data_dir.join("posters");
+    for ext in ["jpg", "png", "webp"] {
+        let cand = custom_dir.join(format!("{id}.{ext}"));
+        if cand.is_file() {
+            if let Ok(mime) = verify_magic_bytes(&cand, ext) {
+                if let Ok(bytes) = tokio::fs::read(&cand).await {
+                    return Response::builder()
+                        .status(StatusCode::OK)
+                        .header(header::CONTENT_TYPE, HeaderValue::from_static(mime))
+                        .header(header::CACHE_CONTROL, "no-cache")
+                        .body(Body::from(bytes))
+                        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+                }
+            }
+        }
+    }
+
     let item = {
         let lib = state.library.read().await;
         lib.items.get(&id).cloned()
@@ -144,8 +163,9 @@ pub async fn poster_handler(
     };
 
     // 1) Serve verified sidecar poster if available.
+    let canon_root = state.canonical_media_dir.read().await.clone();
     if let Some(poster_path) = item.poster_path {
-        if let Some(safe_poster) = canonical_within(&state.canonical_media_dir, &poster_path) {
+        if let Some(safe_poster) = canonical_within(&canon_root, &poster_path) {
             if let Some(ext) = safe_poster
                 .extension()
                 .and_then(|e| e.to_str())
@@ -174,7 +194,7 @@ pub async fn poster_handler(
     let thumb_path = thumb_dir.join(format!("{id}.jpg"));
 
     if !thumb_path.exists() {
-        let Some(safe_media) = canonical_within(&state.canonical_media_dir, &item.path) else {
+        let Some(safe_media) = canonical_within(&canon_root, &item.path) else {
             return (StatusCode::FORBIDDEN, "Invalid media path").into_response();
         };
         if verify_magic_bytes(&safe_media, &item.extension).is_err() {

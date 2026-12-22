@@ -1,6 +1,9 @@
 use movieserver::config::Config;
 use movieserver::library::{parse_media_filename, Category};
-use movieserver::security::{canonical_within, is_lan_ip, verify_magic_bytes};
+use movieserver::security::{
+    canonical_within, detect_image_magic, is_lan_ip, is_loopback_ip, verify_magic_bytes,
+};
+use movieserver::settings::{branding_theme_css, validate_hex_color, BrandingConfig};
 use movieserver::state::AppPersistentState;
 use movieserver::streaming::parse_range_header;
 use movieserver::subtitles::load_sanitized_vtt;
@@ -199,18 +202,64 @@ fn persistent_state_roundtrip_and_validation() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-async fn raw_http_request(addr: SocketAddr, req: &str) -> (String, Vec<u8>) {
+async fn raw_http_request_bytes(addr: SocketAddr, req: &[u8]) -> (String, Vec<u8>) {
     let mut stream = TcpStream::connect(addr).await.unwrap();
-    stream.write_all(req.as_bytes()).await.unwrap();
+    stream.write_all(req).await.unwrap();
     let mut buf = Vec::new();
     stream.read_to_end(&mut buf).await.unwrap();
     let split = buf
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
-        .unwrap_or_else(|| panic!("missing HTTP header terminator; raw={:?}", String::from_utf8_lossy(&buf)));
+        .unwrap_or_else(|| {
+            panic!(
+                "missing HTTP header terminator; raw={:?}",
+                String::from_utf8_lossy(&buf)
+            )
+        });
     let head = String::from_utf8_lossy(&buf[..split]).to_string();
     let body = buf[split + 4..].to_vec();
     (head, body)
+}
+
+async fn raw_http_request(addr: SocketAddr, req: &str) -> (String, Vec<u8>) {
+    raw_http_request_bytes(addr, req.as_bytes()).await
+}
+
+#[test]
+fn loopback_ip_and_branding_validation() {
+    for addr in ["127.0.0.1", "127.0.0.42", "::1", "::ffff:127.0.0.1"] {
+        assert!(is_loopback_ip(addr.parse().unwrap()), "expected loopback: {addr}");
+    }
+    for addr in ["192.168.1.50", "10.0.0.1", "8.8.8.8", "::ffff:192.168.1.2"] {
+        assert!(!is_loopback_ip(addr.parse().unwrap()), "expected non-loopback: {addr}");
+    }
+
+    assert_eq!(validate_hex_color("#E50914").unwrap(), "#e50914");
+    assert!(validate_hex_color("red; background:url(x)").is_err());
+    assert!(validate_hex_color("#123").is_err());
+
+    let malicious = BrandingConfig {
+        accent_color: "#fff; } body { display:none".to_string(),
+        bg_color: "invalid".to_string(),
+        ..Default::default()
+    };
+    let css = branding_theme_css(&malicious);
+    assert!(css.contains("--accent: #e50914;"));
+    assert!(css.contains("--bg: #0b0c10;"));
+    assert!(!css.contains("display:none"));
+}
+
+#[test]
+fn detect_image_magic_strict() {
+    assert_eq!(detect_image_magic(&[0xFF, 0xD8, 0xFF, 0xE0]).unwrap(), ("jpg", "image/jpeg"));
+    let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00];
+    assert_eq!(detect_image_magic(&png).unwrap(), ("png", "image/png"));
+    assert_eq!(detect_image_magic(b"RIFF\x10\x00\x00\x00WEBP").unwrap(), ("webp", "image/webp"));
+
+    assert!(detect_image_magic(b"MZ\x90\x00exe").is_err());
+    assert!(detect_image_magic(b"<svg onload=alert(1)>").is_err());
+    assert!(detect_image_magic(b"<script>alert(1)</script>").is_err());
+    assert!(detect_image_magic(b"").is_err());
 }
 
 #[tokio::test]
@@ -334,6 +383,94 @@ async fn end_to_end_http_security_streaming_subtitles_and_pin() {
     assert!(vtt.contains("WEBVTT"));
     assert!(vtt.contains("<i>Selam</i>"));
     assert!(!vtt.to_lowercase().contains("script"));
+
+    // 7) Branding & theme CSS work BEFORE PIN login (for splash screen).
+    let (brand_head, _) = raw_http_request(
+        addr,
+        "GET /api/branding HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(brand_head.starts_with("HTTP/1.1 200"), "got: {brand_head}");
+
+    let (css_head, css_body) = raw_http_request(
+        addr,
+        "GET /api/branding/theme.css HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(css_head.starts_with("HTTP/1.1 200"));
+    assert!(String::from_utf8_lossy(&css_body).contains("--accent: #e50914;"));
+
+    // 8) Admin studio endpoints work from loopback: update branding, reject fake poster, upload valid PNG & edit metadata.
+    let brand_update = r##"{"app_name":"Aile Sinemasi","tagline":"Hos Geldiniz","accent_color":"#2563eb","splash_duration_ms":1500}"##;
+    let brand_post = format!(
+        "POST /api/admin/branding HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        brand_update.len(),
+        brand_update
+    );
+    let (bp_head, _) = raw_http_request(addr, &brand_post).await;
+    assert!(bp_head.starts_with("HTTP/1.1 200"), "got: {bp_head}");
+
+    let (_, updated_css) = raw_http_request(
+        addr,
+        "GET /api/branding/theme.css HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(String::from_utf8_lossy(&updated_css).contains("--accent: #2563eb;"));
+
+    // Fake EXE uploaded as poster must be rejected.
+    let fake_exe = b"MZ\x90\x00disguised_poster";
+    let mut bad_req = format!(
+        "POST /api/admin/media/{media_id}/poster HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        fake_exe.len()
+    )
+    .into_bytes();
+    bad_req.extend_from_slice(fake_exe);
+    let (bad_head, _) = raw_http_request_bytes(addr, &bad_req).await;
+    assert!(bad_head.starts_with("HTTP/1.1 400"), "expected 400, got: {bad_head}");
+
+    // Valid PNG splash image & poster upload succeed.
+    let valid_png: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D];
+    let mut splash_req = format!(
+        "POST /api/admin/branding/image/splash HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        valid_png.len()
+    )
+    .into_bytes();
+    splash_req.extend_from_slice(valid_png);
+    let (sp_head, _) = raw_http_request_bytes(addr, &splash_req).await;
+    assert!(sp_head.starts_with("HTTP/1.1 200"), "got: {sp_head}");
+
+    let mut poster_req = format!(
+        "POST /api/admin/media/{media_id}/poster HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        valid_png.len()
+    )
+    .into_bytes();
+    poster_req.extend_from_slice(valid_png);
+    let (po_head, _) = raw_http_request_bytes(addr, &poster_req).await;
+    assert!(po_head.starts_with("HTTP/1.1 200"), "got: {po_head}");
+
+    let (gp_head, gp_body) = raw_http_request(
+        addr,
+        &format!("GET /api/poster/{media_id} HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"),
+    )
+    .await;
+    assert!(gp_head.starts_with("HTTP/1.1 200"), "got: {gp_head}");
+    assert_eq!(gp_body, valid_png);
+
+    // Update metadata (title, tags, description) and confirm /api/library reflects it.
+    let meta_body = r#"{"title":"Özel Başlık","year":2025,"category":"movie","tags":["Aile","Favori"],"description":"Harika film"}"#;
+    let meta_req = format!(
+        "POST /api/admin/media/{media_id} HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        meta_body.len(),
+        meta_body
+    );
+    let (mp_head, _) = raw_http_request(addr, &meta_req).await;
+    assert!(mp_head.starts_with("HTTP/1.1 200"), "got: {mp_head}");
+
+    let (_, lib2_body) = raw_http_request(addr, &lib_req).await;
+    let lib2_json: serde_json::Value = serde_json::from_slice(&lib2_body).unwrap();
+    assert_eq!(lib2_json["movies"][0]["title"], "Özel Başlık");
+    assert_eq!(lib2_json["movies"][0]["description"], "Harika film");
+    assert_eq!(lib2_json["tags"].as_array().unwrap().len(), 2);
 
     server.abort();
     let _ = fs::remove_dir_all(&root);

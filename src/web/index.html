@@ -3,14 +3,28 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MovieServer — Ev Medya Sunucusu</title>
+  <title>MovieServer — Ev Sinema Sunucusu</title>
+  <link id="theme-css" rel="stylesheet" href="/api/branding/theme.css">
   <link rel="stylesheet" href="/assets/style.css">
 </head>
 <body>
+  <!-- Customizable Splash Screen -->
+  <div id="splash-screen" class="splash-screen hidden" role="button" tabindex="0" aria-label="Açılış ekranını geç">
+    <img id="splash-bg-img" class="splash-bg-img hidden" alt="">
+    <div class="splash-scrim"></div>
+    <div class="splash-content">
+      <img id="splash-logo-img" class="splash-logo-img hidden" alt="">
+      <div id="splash-title" class="splash-title">MOVIESERVER</div>
+      <p id="splash-tagline" class="splash-tagline">Ev Sinema Sunucusu</p>
+      <div class="splash-loader" aria-hidden="true"><div class="splash-loader-bar"></div></div>
+      <span class="splash-skip-hint">Geçmek için tıklayın</span>
+    </div>
+  </div>
+
   <!-- PIN Login Overlay -->
   <div id="pin-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pin-title">
     <div class="dialog-card pin-card">
-      <div class="brand pin-brand">MOVIESERVER</div>
+      <div id="pin-brand" class="brand pin-brand">MOVIESERVER</div>
       <h2 id="pin-title">Ev İçi Giriş PIN'i</h2>
       <p class="muted">Devam etmek için sunucuda ayarlanan PIN kodunu girin.</p>
       <form id="pin-form">
@@ -24,7 +38,10 @@
   <!-- Top Navigation -->
   <header class="topbar">
     <div class="topbar-left">
-      <button type="button" class="brand" id="logo-btn">MOVIESERVER</button>
+      <button type="button" class="brand" id="logo-btn">
+        <img id="brand-logo-img" class="brand-logo-img hidden" alt="">
+        <span id="brand-text">MOVIESERVER</span>
+      </button>
       <nav class="nav-tabs" aria-label="Ana menü">
         <button type="button" class="nav-btn active" data-tab="home">Ana Sayfa</button>
         <button type="button" class="nav-btn" data-tab="movies">Filmler</button>
@@ -33,15 +50,29 @@
       </nav>
     </div>
     <div class="topbar-right">
-      <input id="search-input" class="search-input" type="search" placeholder="Film, dizi, video ara..." aria-label="İçerik ara">
+      <input id="search-input" class="search-input" type="search" placeholder="Film, dizi, etiket ara..." aria-label="İçerik ara">
       <div class="profile-wrap">
         <select id="profile-select" class="select-ctrl" aria-label="Profil seç"></select>
         <button type="button" id="add-profile-btn" class="icon-btn" title="Yeni profil ekle" aria-label="Yeni profil ekle">+</button>
       </div>
       <button type="button" id="rescan-btn" class="icon-btn" title="Klasörü yeniden tara" aria-label="Yeniden tara">&#x21BB;</button>
+      <button type="button" id="studio-btn" class="btn btn-primary hidden" aria-label="Yönetim Stüdyosu">Stüdyo</button>
       <button type="button" id="info-btn" class="btn btn-ghost" aria-label="Bağlantı ve Güvenlik">Güvenlik</button>
     </div>
   </header>
+
+  <!-- Host-Only Quick LAN IP Connect Bar -->
+  <div id="host-bar" class="host-bar hidden">
+    <div class="host-bar-left">
+      <span class="host-dot" aria-hidden="true"></span>
+      <span class="muted">TV / Telefon / Diğer cihazlardan bağlanın:</span>
+      <strong id="host-lan-url" class="host-url">-</strong>
+      <button type="button" id="host-copy-btn" class="btn btn-ghost btn-sm">Adresi Kopyala</button>
+    </div>
+    <div class="host-bar-right">
+      <button type="button" id="host-studio-btn" class="btn btn-primary btn-sm">Klasör, Kapak &amp; Splash Ayarları</button>
+    </div>
+  </div>
 
   <!-- Main Content -->
   <main id="main-content">
@@ -51,6 +82,8 @@
         <span id="hero-badge" class="badge"></span>
         <h1 id="hero-title"></h1>
         <p id="hero-meta" class="hero-meta"></p>
+        <p id="hero-desc" class="hero-desc hidden"></p>
+        <div id="hero-tags" class="tag-list hidden"></div>
         <div class="hero-actions">
           <button type="button" id="hero-play-btn" class="btn btn-primary">&#x25B6; Oynat</button>
           <button type="button" id="hero-info-btn" class="btn btn-secondary">Detaylar</button>
@@ -58,12 +91,17 @@
       </div>
     </section>
 
+    <div id="tag-bar" class="tag-bar hidden" role="group" aria-label="Etiket filtreleri"></div>
+
     <div id="sections-container" class="sections-container"></div>
     <div id="empty-state" class="empty-state hidden">
       <h2>Henüz medya bulunamadı</h2>
-      <p>Sunucunun <code>media</code> klasörüne MP4, WebM, MKV veya AVI dosyalarınızı bırakın ve yeniden tara düğmesine basın.</p>
-      <p class="muted">Önerilen yapı: <code>media/Filmler</code>, <code>media/Diziler</code>, <code>media/Videolar</code></p>
-      <button type="button" id="empty-rescan-btn" class="btn btn-primary">Klasörü Şimdi Tara</button>
+      <p>Medya klasörünüze MP4, WebM, MKV veya AVI dosyalarınızı bırakın ve yeniden tara düğmesine basın.</p>
+      <p class="muted">Bu bilgisayarda çalışıyorsanız <strong>Stüdyo</strong> düğmesinden istediğiniz film klasörünü tek tıkla seçebilirsiniz.</p>
+      <div class="empty-actions">
+        <button type="button" id="empty-studio-btn" class="btn btn-primary hidden">Klasör Seç</button>
+        <button type="button" id="empty-rescan-btn" class="btn btn-secondary">Klasörü Şimdi Tara</button>
+      </div>
     </div>
   </main>
 
@@ -79,6 +117,232 @@
       </div>
       <div id="season-tabs" class="season-tabs"></div>
       <div id="episode-list" class="episode-list"></div>
+    </div>
+  </div>
+
+  <!-- Host-Only Admin Studio Modal -->
+  <div id="studio-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="studio-title">
+    <div class="dialog-card studio-card">
+      <div class="dialog-header">
+        <div>
+          <h2 id="studio-title">Yönetim Stüdyosu</h2>
+          <p class="muted">Yalnızca bu bilgisayardan erişilebilir &bull; Diğer ev cihazları salt-okunur izler</p>
+        </div>
+        <button type="button" id="studio-close-btn" class="icon-btn" aria-label="Kapat">&#x2715;</button>
+      </div>
+
+      <div class="studio-tabs">
+        <button type="button" class="btn btn-primary studio-tab" data-stab="setup">Bağlantı &amp; Klasör</button>
+        <button type="button" class="btn btn-ghost studio-tab" data-stab="media">Medya, Kapak &amp; Etiket</button>
+        <button type="button" class="btn btn-ghost studio-tab" data-stab="branding">Splash &amp; Görünüm</button>
+      </div>
+
+      <!-- Tab 1: Connection & Folder -->
+      <div id="stab-setup" class="studio-panel">
+        <div class="lan-hero-box">
+          <span class="info-label">TV, Telefon, Tablet ve Diğer Bilgisayarlardan Giriş Adresi</span>
+          <div class="lan-hero-row">
+            <strong id="studio-lan-url" class="lan-hero-url">-</strong>
+            <button type="button" id="studio-copy-url-btn" class="btn btn-primary">Adresi Kopyala</button>
+          </div>
+          <p class="muted small-text">Aynı Wi-Fi / ev ağındaki herhangi bir tarayıcıya bu adresi yazmanız yeterlidir.</p>
+        </div>
+
+        <div class="form-group">
+          <label for="studio-media-dir-input">Aktif Medya Klasörü</label>
+          <div class="input-row">
+            <input id="studio-media-dir-input" type="text" placeholder="Örn: D:\Filmler">
+            <button type="button" id="studio-browse-btn" class="btn btn-secondary">Klasör Seç...</button>
+          </div>
+          <p class="muted small-text">İçinde film, dizi veya videolarınızın bulunduğu ana klasörü seçin. Alt klasörler otomatik taranır.</p>
+        </div>
+        <div class="form-actions">
+          <button type="button" id="studio-save-dir-btn" class="btn btn-primary">Kaydet ve Yeniden Tara</button>
+        </div>
+      </div>
+
+      <!-- Tab 2: Media Metadata & Poster Editor -->
+      <div id="stab-media" class="studio-panel hidden">
+        <div class="media-editor-layout">
+          <div class="media-list-pane">
+            <input id="studio-media-search" type="search" class="full-input" placeholder="İçerik filtrele...">
+            <div id="studio-media-list" class="studio-media-list"></div>
+          </div>
+          <div id="studio-media-form-pane" class="media-form-pane">
+            <p id="studio-edit-placeholder" class="muted">Düzenlemek için soldan bir film, dizi bölümü veya video seçin.</p>
+            <form id="studio-media-form" class="hidden">
+              <div class="poster-editor-row">
+                <div class="poster-preview-box">
+                  <img id="edit-poster-preview" class="poster-preview-img hidden" alt="Kapak önizleme">
+                  <span id="edit-poster-empty" class="muted small-text">Kapak yok</span>
+                </div>
+                <div class="poster-editor-actions">
+                  <label class="btn btn-secondary file-btn">
+                    Kapak Seç (JPG/PNG/WebP)
+                    <input id="edit-poster-file" type="file" accept="image/jpeg,image/png,image/webp" class="sr-only">
+                  </label>
+                  <button type="button" id="edit-poster-remove-btn" class="btn btn-ghost btn-sm">Kapağı Kaldır</button>
+                  <span class="muted small-text">Yüklenen görseller sihirli bayt kontrolünden geçirilir.</span>
+                </div>
+              </div>
+
+              <div class="form-grid-2">
+                <div class="form-group">
+                  <label for="edit-title">Başlık</label>
+                  <input id="edit-title" type="text" maxlength="120" required>
+                </div>
+                <div class="form-group">
+                  <label for="edit-year">Yıl</label>
+                  <input id="edit-year" type="number" min="1900" max="2100" placeholder="2026">
+                </div>
+              </div>
+
+              <div class="form-grid-2">
+                <div class="form-group">
+                  <label for="edit-category">Kategori</label>
+                  <select id="edit-category" class="select-ctrl full-input">
+                    <option value="movie">Film</option>
+                    <option value="series">Dizi</option>
+                    <option value="video">Video</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="edit-series-name">Dizi Adı (Dizi ise)</label>
+                  <input id="edit-series-name" type="text" maxlength="120" placeholder="Örn: Dark">
+                </div>
+              </div>
+
+              <div class="form-grid-2">
+                <div class="form-group">
+                  <label for="edit-season">Sezon</label>
+                  <input id="edit-season" type="number" min="1" max="99">
+                </div>
+                <div class="form-group">
+                  <label for="edit-episode">Bölüm</label>
+                  <input id="edit-episode" type="number" min="1" max="999">
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="edit-tags">Etiketler (virgülle ayırın)</label>
+                <input id="edit-tags" type="text" placeholder="Örn: Bilim Kurgu, Aile, Favori, 4K">
+              </div>
+
+              <div class="form-group">
+                <label for="edit-desc">Açıklama / Özet</label>
+                <textarea id="edit-desc" rows="3" maxlength="1000" placeholder="Film veya bölüm hakkında kısa açıklama..."></textarea>
+              </div>
+
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Değişiklikleri Kaydet</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Splash & Branding -->
+      <div id="stab-branding" class="studio-panel hidden">
+        <form id="studio-branding-form">
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="brand-app-name">Uygulama / Aile Sineması Adı</label>
+              <input id="brand-app-name" type="text" maxlength="40" required>
+            </div>
+            <div class="form-group">
+              <label for="brand-tagline">Splash Alt Başlığı</label>
+              <input id="brand-tagline" type="text" maxlength="100" placeholder="Örn: İyi Seyirler!">
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="brand-accent-color">Vurgu Rengi</label>
+              <div class="swatch-row">
+                <button type="button" class="swatch swatch-red" data-accent="#e50914" aria-label="Kırmızı"></button>
+                <button type="button" class="swatch swatch-blue" data-accent="#2563eb" aria-label="Mavi"></button>
+                <button type="button" class="swatch swatch-emerald" data-accent="#10b981" aria-label="Zümrüt"></button>
+                <button type="button" class="swatch swatch-amber" data-accent="#f59e0b" aria-label="Kehribar"></button>
+                <button type="button" class="swatch swatch-violet" data-accent="#8b5cf6" aria-label="Mor"></button>
+                <button type="button" class="swatch swatch-pink" data-accent="#ec4899" aria-label="Pembe"></button>
+                <input id="brand-accent-color" type="color" value="#e50914" aria-label="Özel vurgu rengi">
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="brand-bg-color">Arka Plan Rengi</label>
+              <div class="swatch-row">
+                <button type="button" class="swatch bg-swatch-1" data-bg="#0b0c10" aria-label="Sinema Siyahı"></button>
+                <button type="button" class="swatch bg-swatch-2" data-bg="#111827" aria-label="Gece Mavisi"></button>
+                <button type="button" class="swatch bg-swatch-3" data-bg="#18181b" aria-label="Kömür"></button>
+                <button type="button" class="swatch bg-swatch-4" data-bg="#1a1025" aria-label="Koyu Mor"></button>
+                <input id="brand-bg-color" type="color" value="#0b0c10" aria-label="Özel arka plan rengi">
+              </div>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group checkbox-group">
+              <label class="checkbox-label">
+                <input id="brand-splash-enabled" type="checkbox" checked>
+                Açılış (Splash) Ekranını Göster
+              </label>
+            </div>
+            <div class="form-group">
+              <label for="brand-splash-duration">Splash Süresi: <span id="brand-splash-duration-label">2.0 sn</span></label>
+              <input id="brand-splash-duration" type="range" min="500" max="8000" step="250" value="2000">
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="info-box">
+              <span class="info-label">Splash Arka Plan Görseli</span>
+              <img id="studio-splash-preview" class="branding-preview hidden" alt="Splash görseli">
+              <div class="btn-row">
+                <label class="btn btn-secondary btn-sm file-btn">
+                  Görsel Yükle
+                  <input id="brand-splash-file" type="file" accept="image/jpeg,image/png,image/webp" class="sr-only">
+                </label>
+                <button type="button" id="brand-splash-remove-btn" class="btn btn-ghost btn-sm">Kaldır</button>
+              </div>
+            </div>
+            <div class="info-box">
+              <span class="info-label">Logo Görseli (İsteğe Bağlı)</span>
+              <img id="studio-logo-preview" class="branding-preview branding-logo-preview hidden" alt="Logo görseli">
+              <div class="btn-row">
+                <label class="btn btn-secondary btn-sm file-btn">
+                  Logo Yükle
+                  <input id="brand-logo-file" type="file" accept="image/jpeg,image/png,image/webp" class="sr-only">
+                </label>
+                <button type="button" id="brand-logo-remove-btn" class="btn btn-ghost btn-sm">Kaldır</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button type="button" id="studio-preview-splash-btn" class="btn btn-secondary">Splash Önizle</button>
+            <button type="submit" class="btn btn-primary">Görünümü Kaydet</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Visual Folder Picker Modal (Host-Only) -->
+  <div id="folder-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="folder-modal-title">
+    <div class="dialog-card folder-card">
+      <div class="dialog-header">
+        <div>
+          <h2 id="folder-modal-title">Medya Klasörü Seç</h2>
+          <p id="folder-current-path" class="muted small-text">Sürücüler / Hızlı Klasörler</p>
+        </div>
+        <button type="button" id="folder-close-btn" class="icon-btn" aria-label="Kapat">&#x2715;</button>
+      </div>
+      <div class="folder-toolbar">
+        <button type="button" id="folder-up-btn" class="btn btn-ghost btn-sm">&#x2B06; Üst Klasör</button>
+        <button type="button" id="folder-home-btn" class="btn btn-ghost btn-sm">Sürücüler</button>
+        <button type="button" id="folder-select-btn" class="btn btn-primary btn-sm">Bu Klasörü Seç</button>
+      </div>
+      <div id="folder-list" class="folder-list"></div>
     </div>
   </div>
 
@@ -122,8 +386,8 @@
       <div class="security-note">
         <h3>Aktif Korumalar</h3>
         <ul>
-          <li>Salt-okunur medya sunumu (yükleme veya silme uç noktası yok)</li>
-          <li>Uzantı + sihirli bayt (magic byte) doğrulaması (sahte EXE/HTML reddedilir)</li>
+          <li>Ağdaki diğer cihazlar için salt-okunur sunum (yönetim yalnızca ana bilgisayarda)</li>
+          <li>Uzantı + sihirli bayt (magic byte) doğrulaması (sahte EXE/HTML/SVG reddedilir)</li>
           <li>Sıkı CSP ve XSS temizlemeli altyazı motoru</li>
           <li>Dizin dışı geçiş (<code>..</code>) ve symlink izolasyonu</li>
           <li>Dış internete sıfır bağlantı (yalnızca yerel ağ)</li>

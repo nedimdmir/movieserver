@@ -4,42 +4,45 @@ Ev ağında çalışan, **tek dosyalı (single binary)**, **Rust** ile yazılmı
 
 ## Öne Çıkan Özellikler
 
-- **Tek Dosya, Yüksek Performans:** Saf Rust + Axum + Tokio. Düşük RAM/CPU kullanımı, sıfır veritabanı kurulumu.
-- **Netflix Tarzı & Smart TV Uyumlu Arayüz:** Ana sayfa vitrini, kategoriler, anlık arama, ok tuşları / TV kumandası (D-Pad) odak navigasyonu.
-- **Akıllı Kütüphane Tarama:** `media/` klasörüne attığınız dosyaları otomatik sınıflandırır (`S01E02` / `1x02` dizi tanıma, yıl ve sürüm etiketi temizleme).
+- **Tek Tıkla, Sıfır Kurulum:** `movieserver.exe` (veya Linux/macOS binary) dosyasına çift tıklayın; port doluysa otomatik boş port bulur ve tarayıcınızı açar.
+- **Yönetim Stüdyosu (Yalnızca Ana Bilgisayarda):**
+  - **Bağlantı & Klasör:** TV/telefon için yerel IP adresini tek tıkla kopyalayın, görsel klasör seçici ile film klasörünüzü seçin.
+  - **Medya, Kapak & Etiket Düzenleyici:** Her film/dizi/video için başlık, yıl, kategori, etiket, açıklama ve özel kapak görseli (JPG/PNG/WebP) yükleyin.
+  - **Splash & Görünüm Özelleştirme:** Uygulama adı, alt başlık, vurgu/arka plan rengi, açılış (splash) ekranı süresi, özel splash görseli ve logo yükleyin.
+- **Netflix Tarzı & Smart TV Uyumlu Arayüz:** Ana sayfa vitrini, etiket filtreleri, kategoriler, anlık arama ve TV kumandası (ok tuşları) odak navigasyonu.
 - **Aynı Anda Birden Fazla Cihaz:** HTTP Range (`206 Partial Content`) desteğiyle hızlı ileri/geri sarma ve paralel yayın.
 - **Opsiyonel FFmpeg Desteği:** Sistemde `ffmpeg` kuruluysa MKV/AVI/MOV/TS dosyalarını otomatik transmux/transcode eder ve eksik kapak resimlerini üretir.
 - **Türkçe Altyazı Desteği:** `.srt` ve `.vtt` dosyalarını otomatik algılar, Windows-1254 (Türkçe ANSI) ve UTF-8 kodlamalarını destekler, `<script>` gibi zararlı etiketleri temizler.
 - **Çoklu Profil & İzlemeye Devam Et:** Evdeki her cihaz/kişi için ayrı profil ve kaldığı yerden devam etme.
-- **Derinlemesine Savunma (Güvenlik):** Yalnızca LAN IP kabulü, salt-okunur sunum, uzantı + sihirli bayt doğrulaması, sıkı CSP, symlink/path traversal engeli, opsiyonel ev içi PIN ve SHA-256 doğrulama.
+- **Derinlemesine Savunma (Güvenlik):** Yalnızca LAN IP kabulü, ağ cihazları için salt-okunur sunum, `/api/admin/*` uç noktalarının yalnızca `localhost` üzerinden çalışması, uzantı + sihirli bayt doğrulaması (sahte EXE/HTML/SVG reddedilir), sıkı CSP, symlink/path traversal engeli, opsiyonel ev içi PIN ve SHA-256 doğrulama.
 
 Ağ/bilgisayar izolasyonu ve virüs korumasının sınırları hakkında **mutlaka** [SECURITY.md](SECURITY.md) dosyasını okuyun.
 
-## Hızlı Başlangıç
+## Hızlı Başlangıç (Tek Tıkla)
 
 1. Release sayfasından işletim sisteminize uygun tek dosyayı indirin (veya kaynak koddan derleyin).
-2. Aynı dizinde `media` klasörü oluşturup içeriklerinizi bırakın:
-   ```text
-   media/
-     Filmler/
-       Inception.2010.mp4
-       Inception.2010.tr.srt
-       Inception.2010.jpg
-     Diziler/
-       Dark/
-         Dark.S01E01.mp4
-         Dark.S01E01.tr.srt
-         poster.jpg
-     Videolar/
-       Tatil.2025.mp4
-   ```
-3. Çalıştırın:
-   ```bash
-   ./movieserver
-   # Windows: .\movieserver.exe
-   # PIN ile: ./movieserver --pin 1234 --media-dir D:\Filmler --port 8080
-   ```
-4. Ekranda yazan `http://<YEREL_IP>:8080` adresini Smart TV, telefon veya diğer bilgisayarın tarayıcısına yazın.
+2. Dosyaya **çift tıklayın** (`movieserver.exe` / `./movieserver`). Sunucu otomatik başlar ve tarayıcıda **Yönetim Stüdyosu** açılır.
+3. Üstteki **Stüdyo** düğmesinden:
+   - **Bağlantı & Klasör:** Bilgisayarınızdaki film klasörünü seçin (**Kaydet ve Yeniden Tara**).
+   - **Medya, Kapak & Etiket:** Her içeriğin kapak resmini, başlığını, etiketlerini ve açıklamasını doldurun.
+   - **Splash & Görünüm:** Açılış ekranı görselini, logosunu, başlığını ve renklerini özelleştirin.
+4. Ekranda gösterilen `http://<YEREL_IP>:8080` adresini Smart TV, telefon veya diğer bilgisayarın tarayıcısına yazarak izlemeye başlayın.
+
+İsterseniz klasörünüzü şu klasik yapıda da düzenleyebilirsiniz:
+```text
+media/
+  Filmler/
+    Inception.2010.mp4
+    Inception.2010.tr.srt
+    Inception.2010.jpg
+  Diziler/
+    Dark/
+      Dark.S01E01.mp4
+      Dark.S01E01.tr.srt
+      poster.jpg
+  Videolar/
+    Tatil.2025.mp4
+```
 
 ## Komut Satırı Seçenekleri
 
@@ -54,6 +57,7 @@ Ağ/bilgisayar izolasyonu ve virüs korumasının sınırları hakkında **mutla
 | `--max-connections <N>` | `64` | Eş zamanlı maksimum bağlantı |
 | `--rescan-secs <SN>` | `300` | Otomatik klasör tarama aralığı |
 | `--allow-non-lan` | Kapalı | Yerel ağ dışı IP'lere izin ver (önerilmez) |
+| `--no-open` | Kapalı | Başlangıçta tarayıcıyı otomatik açma |
 | `--print-firewall-rules` | — | Windows/Linux/macOS güvenlik duvarı kurallarını yazdır |
 | `-V, --version` | — | Sürüm ve çalışan binary SHA-256 özetini yazdır |
 

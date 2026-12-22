@@ -77,7 +77,8 @@ pub async fn transcode_handler(
         return (StatusCode::NOT_FOUND, "Media not found").into_response();
     };
 
-    let Some(safe_path) = canonical_within(&state.canonical_media_dir, &item.path) else {
+    let canon_root = state.canonical_media_dir.read().await.clone();
+    let Some(safe_path) = canonical_within(&canon_root, &item.path) else {
         return (StatusCode::FORBIDDEN, "Invalid media path").into_response();
     };
     if verify_magic_bytes(&safe_path, &item.extension).is_err() {

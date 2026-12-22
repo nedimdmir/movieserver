@@ -17,4 +17,4 @@ USER movieserver
 EXPOSE 8080
 VOLUME ["/media", "/data"]
 
-ENTRYPOINT ["/usr/local/bin/movieserver", "--media-dir", "/media", "--data-dir", "/data"]
+ENTRYPOINT ["/usr/local/bin/movieserver", "--no-open", "--media-dir", "/media", "--data-dir", "/data"]
