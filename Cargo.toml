@@ -1,6 +1,6 @@
 [package]
 name = "movieserver"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 description = "Cross-platform single-binary secure LAN home media server & desktop app"
 license = "MIT"

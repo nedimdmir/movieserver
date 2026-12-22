@@ -282,6 +282,21 @@ async fn end_to_end_http_security_streaming_subtitles_and_pin() {
         b"MZ\x90\x00disguised_exe",
     )
     .unwrap();
+    fs::write(
+        media_dir.join("autorun.inf"),
+        b"[autorun]\nopen=payload.exe\n",
+    )
+    .unwrap();
+    fs::write(
+        media_dir.join("payload.exe"),
+        b"MZ\x90\x00usb_malware",
+    )
+    .unwrap();
+    fs::write(
+        media_dir.join("shortcut.lnk"),
+        b"fake_lnk_shortcut",
+    )
+    .unwrap();
 
     let cfg = Config {
         host: "127.0.0.1".to_string(),
@@ -316,6 +331,8 @@ async fn end_to_end_http_security_streaming_subtitles_and_pin() {
     assert!(head_lower.contains("content-security-policy:"));
     assert!(head_lower.contains("x-content-type-options: nosniff"));
     assert!(head_lower.contains("x-frame-options: deny"));
+    assert!(head_lower.contains("x-download-options: noopen"));
+    assert!(head_lower.contains("x-permitted-cross-domain-policies: none"));
     assert!(String::from_utf8_lossy(&body).contains("MOVIESERVER"));
 
     // 2) Protected API returns 401 before PIN login.
@@ -362,6 +379,8 @@ async fn end_to_end_http_security_streaming_subtitles_and_pin() {
     assert_eq!(movies.len(), 1);
     assert_eq!(movies[0]["title"], "Demo");
     assert_eq!(lib_json["rejected_count"], 1);
+    assert_eq!(lib_json["suspicious_count"], 4);
+    assert!(lib_json.get("suspicious_files").is_none());
     let media_id = movies[0]["id"].as_str().unwrap();
 
     // 5) HTTP Range request returns 206 Partial Content with exact bytes.
@@ -471,6 +490,29 @@ async fn end_to_end_http_security_streaming_subtitles_and_pin() {
     assert_eq!(lib2_json["movies"][0]["title"], "Özel Başlık");
     assert_eq!(lib2_json["movies"][0]["description"], "Harika film");
     assert_eq!(lib2_json["tags"].as_array().unwrap().len(), 2);
+
+    // 9) Host-only /api/admin/security-status reports USB/suspicious files and firewall rules.
+    let (sec_head, sec_body) = raw_http_request(
+        addr,
+        &format!("GET /api/admin/security-status HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"),
+    )
+    .await;
+    assert!(sec_head.starts_with("HTTP/1.1 200"), "got: {sec_head}");
+    let sec_json: serde_json::Value = serde_json::from_slice(&sec_body).unwrap();
+    assert_eq!(sec_json["suspicious_count"], 4);
+    let names: Vec<String> = sec_json["suspicious_files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap().to_string())
+        .collect();
+    assert!(names.iter().any(|n| n.ends_with("autorun.inf")));
+    assert!(names.iter().any(|n| n.ends_with("payload.exe")));
+    assert!(names.iter().any(|n| n.ends_with("shortcut.lnk")));
+    assert!(names.iter().any(|n| n.ends_with("virus.mp4")));
+    let rules_str = sec_json["firewall_rules"].as_str().unwrap();
+    assert!(rules_str.contains("NoDriveTypeAutoRun"));
+    assert!(rules_str.contains("MovieServer-Block-Outbound-LAN-192"));
 
     server.abort();
     let _ = fs::remove_dir_all(&root);

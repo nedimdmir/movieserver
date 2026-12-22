@@ -72,6 +72,7 @@
       <button type="button" id="host-copy-btn" class="btn btn-ghost btn-sm">Adresi Kopyala</button>
     </div>
     <div class="host-bar-right">
+      <button type="button" id="host-shield-alert-btn" class="btn btn-danger btn-sm hidden"></button>
       <button type="button" id="host-studio-btn" class="btn btn-primary btn-sm">Klasör, Kapak &amp; Splash Ayarları</button>
     </div>
   </div>
@@ -137,6 +138,7 @@
         <button type="button" class="btn btn-primary studio-tab" data-stab="setup">Bağlantı &amp; Klasör</button>
         <button type="button" class="btn btn-ghost studio-tab" data-stab="media">Medya, Kapak &amp; Etiket</button>
         <button type="button" class="btn btn-ghost studio-tab" data-stab="branding">Splash &amp; Görünüm</button>
+        <button type="button" class="btn btn-ghost studio-tab" data-stab="shield">Güvenlik &amp; USB Kalkanı</button>
       </div>
 
       <!-- Tab 1: Connection & Folder -->
@@ -325,6 +327,39 @@
             <button type="submit" class="btn btn-primary">Görünümü Kaydet</button>
           </div>
         </form>
+      </div>
+
+      <!-- Tab 4: Security & USB Shield -->
+      <div id="stab-shield" class="studio-panel hidden">
+        <div id="shield-scan-box" class="shield-box shield-ok">
+          <div class="shield-box-header">
+            <strong id="shield-scan-title">USB / Klasör Tarama Kalkanı</strong>
+            <button type="button" id="shield-rescan-btn" class="btn btn-ghost btn-sm">Yeniden Tara</button>
+          </div>
+          <p id="shield-scan-summary" class="small-text">Tarama durumu yükleniyor...</p>
+          <ul id="shield-suspicious-list" class="suspicious-list hidden"></ul>
+          <p id="shield-suspicious-warn" class="small-text hidden"><strong>Uyarı:</strong> Bu dosyaları Dosya Gezgini'nde çift tıklayıp açmayın. MovieServer bu dosyaları açmaz ve ağa asla sunmaz.</p>
+        </div>
+
+        <div class="shield-box">
+          <div class="shield-box-header">
+            <strong>Modem &amp; Ev Ağı İzolasyon Durumu</strong>
+            <span id="shield-fw-badge" class="shield-pill">Kontrol ediliyor...</span>
+          </div>
+          <p class="muted small-text">Eğer bilinmeyen bir USB belleği takılıp içindeki virüs işletim sisteminde çalıştırılırsa, modeme ve diğer cihazlara yayılmasını önlemek için aşağıdaki tek yönlü güvenlik duvarı ve USB AutoRun kapatma kurallarını uygulayın.</p>
+          <pre id="shield-fw-rules" class="rules-pre"></pre>
+          <div class="form-actions">
+            <button type="button" id="shield-copy-rules-btn" class="btn btn-primary">Kuralları Kopyala</button>
+          </div>
+        </div>
+
+        <div class="security-note">
+          <h3>Önemli Hatırlatma (Bilinmeyen USB Senaryosu)</h3>
+          <ul>
+            <li>MovieServer içinden yalnızca doğrulanmış video/görsel/altyazı sunulur; ağdaki TV ve telefonlara zararlı dosya gitmez.</li>
+            <li>En yüksek koruma için medya PC'sini <strong>yönetici olmayan standart kullanıcı</strong> ile çalıştırın ve modemde <strong>Misafir Wi-Fi / VLAN (Client Isolation)</strong> kullanın.</li>
+          </ul>
+        </div>
       </div>
     </div>
   </div>

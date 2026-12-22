@@ -22,8 +22,9 @@ use tokio::sync::{RwLock, Semaphore};
 
 use crate::admin::{
     browse_dirs_handler, delete_branding_image_handler, delete_media_poster_handler,
-    get_admin_settings_handler, set_media_dir_handler, update_branding_handler,
-    update_media_metadata_handler, upload_branding_image_handler, upload_media_poster_handler,
+    get_admin_settings_handler, security_status_handler, set_media_dir_handler,
+    update_branding_handler, update_media_metadata_handler, upload_branding_image_handler,
+    upload_media_poster_handler,
 };
 use crate::config::Config;
 use crate::library::{scan_library, Library};
@@ -187,6 +188,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/api/progress", post(update_progress_handler))
         .route("/api/profiles", post(add_profile_handler))
         .route("/api/admin/settings", get(get_admin_settings_handler))
+        .route("/api/admin/security-status", get(security_status_handler))
         .route("/api/admin/browse", get(browse_dirs_handler))
         .route("/api/admin/media-dir", post(set_media_dir_handler))
         .route("/api/admin/branding", post(update_branding_handler))
@@ -359,6 +361,7 @@ struct InfoResp {
     binary_sha256: String,
     media_count: usize,
     rejected_count: usize,
+    suspicious_count: usize,
     is_local_admin: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     media_dir: Option<String>,
@@ -392,6 +395,7 @@ async fn info_handler(
         binary_sha256: state.self_sha256.clone(),
         media_count: lib.items.len(),
         rejected_count: lib.rejected_count,
+        suspicious_count: lib.suspicious_count,
         is_local_admin,
         media_dir,
     })

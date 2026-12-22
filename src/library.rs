@@ -9,9 +9,20 @@ use crate::settings::AppSettings;
 use crate::state::now_unix_secs;
 
 const MAX_SCAN_DEPTH: usize = 10;
+const MAX_SUSPICIOUS_LOG: usize = 50;
 const VIDEO_EXTS: &[&str] = &["mp4", "m4v", "webm", "mkv", "avi", "mov", "ts", "m2ts"];
 const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp"];
 const SUB_EXTS: &[&str] = &["srt", "vtt"];
+const DANGEROUS_EXTS: &[&str] = &[
+    "exe", "dll", "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "scr", "com", "pif", "msi",
+    "lnk", "inf", "hta", "sh", "reg", "app", "dmg", "pkg", "apk",
+];
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SuspiciousFile {
+    pub name: String,
+    pub reason: String,
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -80,6 +91,19 @@ pub struct Library {
     pub tags: Vec<String>,
     pub scanned_at: u64,
     pub rejected_count: usize,
+    pub suspicious_count: usize,
+    #[serde(skip_serializing)]
+    pub suspicious_files: Vec<SuspiciousFile>,
+}
+
+fn record_suspicious(lib: &mut Library, name: String, reason: &str) {
+    lib.suspicious_count += 1;
+    if lib.suspicious_files.len() < MAX_SUSPICIOUS_LOG {
+        lib.suspicious_files.push(SuspiciousFile {
+            name,
+            reason: reason.to_string(),
+        });
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,19 +163,37 @@ pub fn scan_library(canonical_root: &Path, settings: &AppSettings, data_dir: &Pa
             continue;
         };
 
+        let rel_display = path
+            .strip_prefix(canonical_root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
+
+        if DANGEROUS_EXTS.contains(&ext.as_str()) {
+            // Flagged purely by filename; never opened or executed.
+            record_suspicious(&mut lib, rel_display, "Tehlikeli çalıştırılabilir/betik dosyası");
+            continue;
+        }
+
         if IMAGE_EXTS.contains(&ext.as_str()) {
             if verify_magic_bytes(path, &ext).is_ok() {
                 dir_images
                     .entry(parent.to_path_buf())
                     .or_default()
                     .push((stem.to_ascii_lowercase(), path.clone()));
+            } else {
+                record_suspicious(&mut lib, rel_display, "Sahte veya bozuk görsel imzası");
             }
-        } else if SUB_EXTS.contains(&ext.as_str()) && verify_subtitle_file(path).is_ok() {
-            dir_subs.entry(parent.to_path_buf()).or_default().push((
-                stem.to_ascii_lowercase(),
-                ext,
-                path.clone(),
-            ));
+        } else if SUB_EXTS.contains(&ext.as_str()) {
+            if verify_subtitle_file(path).is_ok() {
+                dir_subs.entry(parent.to_path_buf()).or_default().push((
+                    stem.to_ascii_lowercase(),
+                    ext,
+                    path.clone(),
+                ));
+            } else {
+                record_suspicious(&mut lib, rel_display, "Güvensiz veya ikili altyazı dosyası");
+            }
         }
     }
 
@@ -169,13 +211,21 @@ pub fn scan_library(canonical_root: &Path, settings: &AppSettings, data_dir: &Pa
             continue;
         }
 
+        let raw_rel = path
+            .strip_prefix(canonical_root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+
         let Some(safe_path) = canonical_within(canonical_root, &path) else {
             lib.rejected_count += 1;
+            record_suspicious(&mut lib, raw_rel, "Klasör dışı symlink engellendi");
             continue;
         };
 
         let Ok(mime) = verify_magic_bytes(&safe_path, &ext) else {
             lib.rejected_count += 1;
+            record_suspicious(&mut lib, raw_rel, "Sahte/bozuk medya imzası (engellendi)");
             continue;
         };
 

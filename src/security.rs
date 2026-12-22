@@ -448,6 +448,14 @@ fn attach_security_headers(resp: &mut Response) {
             "camera=(), microphone=(), geolocation=(), usb=(), bluetooth=(), payment=()",
         ),
     );
+    h.insert(
+        axum::http::HeaderName::from_static("x-download-options"),
+        HeaderValue::from_static("noopen"),
+    );
+    h.insert(
+        axum::http::HeaderName::from_static("x-permitted-cross-domain-policies"),
+        HeaderValue::from_static("none"),
+    );
 }
 
 pub async fn security_middleware(

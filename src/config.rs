@@ -178,13 +178,17 @@ dogrudan cikis (yanal hareket) yapmasini engellemeye yardimci olur.
 # Yalnizca yerel agdan {port} portuna gelen MovieServer trafigine izin ver:
 New-NetFirewallRule -DisplayName \"MovieServer-In-LAN\" -Direction Inbound -Action Allow -Protocol TCP -LocalPort {port} -RemoteAddress LocalSubnet
 
-# Medya PC'nin diger LAN cihazlarina YENI baglanti baslatmasini engelle:
+# Medya PC'nin diger LAN cihazlarina YENI baglanti baslatmasini engelle (modem dahil):
 # (Zaten acilmis {port} stream yanitlari etkilenmez.)
 New-NetFirewallRule -DisplayName \"MovieServer-Block-Outbound-LAN-192\" -Direction Outbound -Action Block -RemoteAddress 192.168.0.0/16
 New-NetFirewallRule -DisplayName \"MovieServer-Block-Outbound-LAN-10\"  -Direction Outbound -Action Block -RemoteAddress 10.0.0.0/8
 New-NetFirewallRule -DisplayName \"MovieServer-Block-Outbound-LAN-172\" -Direction Outbound -Action Block -RemoteAddress 172.16.0.0/12
+
+# Bilinmeyen USB belleklerden otomatik calistirmayi (AutoRun) kapat:
+reg add \"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer\" /v NoDriveTypeAutoRun /t REG_DWORD /d 255 /f
+
 # Not: Internet gerekiyorsa modem/gateway IP'si icin DHCP/DNS'e izin vermeyi unutmayin.
-# Kurallari geri almak icin: Remove-NetFirewallRule -DisplayName \"MovieServer-*\"
+# Firewall kurallarini geri almak icin: Remove-NetFirewallRule -DisplayName \"MovieServer-*\"
 
 --- 2) Linux (UFW) ---
 sudo ufw default deny incoming

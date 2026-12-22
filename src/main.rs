@@ -297,8 +297,10 @@ fn run_desktop_window(
     let mut web_context = WebContext::new(Some(webview_dir));
 
     let url = format!("http://127.0.0.1:{}/", ready.port);
+    let allowed_origin = url.clone();
     let builder = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_url(&url)
+        .with_navigation_handler(move |uri| uri.starts_with(&allowed_origin))
         .with_devtools(cfg!(debug_assertions));
 
     #[cfg(not(target_os = "linux"))]

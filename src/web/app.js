@@ -222,6 +222,15 @@
     $("empty-studio-btn").classList.toggle("hidden", !isAdmin);
     $("host-lan-url").textContent = info.lan_url;
 
+    const alertBtn = $("host-shield-alert-btn");
+    const susp = Number(info.suspicious_count || 0);
+    if (isAdmin && susp > 0) {
+      alertBtn.textContent = `⚠ ${susp} şüpheli dosya engellendi`;
+      alertBtn.classList.remove("hidden");
+    } else {
+      alertBtn.classList.add("hidden");
+    }
+
     renderProfiles();
     render();
   }
@@ -574,6 +583,7 @@
       fillBrandingForm(res.settings.branding);
       renderStudioMediaList();
       if (editMediaId) selectStudioMedia(editMediaId);
+      if (tab === "shield") await loadShieldStatus();
     } catch (e) {
       showToast(`Ayarlar yüklenemedi: ${e.message}`);
     }
@@ -585,9 +595,58 @@
       b.classList.toggle("btn-primary", active);
       b.classList.toggle("btn-ghost", !active);
     });
-    ["setup", "media", "branding"].forEach((t) => {
+    ["setup", "media", "branding", "shield"].forEach((t) => {
       $(`stab-${t}`).classList.toggle("hidden", t !== tab);
     });
+    if (tab === "shield") loadShieldStatus();
+  }
+
+  async function loadShieldStatus() {
+    try {
+      const s = await apiJson("/api/admin/security-status");
+      const box = $("shield-scan-box");
+      const list = $("shield-suspicious-list");
+      const warn = $("shield-suspicious-warn");
+      list.replaceChildren();
+
+      const count = Number(s.suspicious_count || 0);
+      if (count === 0) {
+        box.classList.remove("shield-warn");
+        box.classList.add("shield-ok");
+        $("shield-scan-summary").textContent =
+          "Seçili medya klasöründe tehlikeli çalıştırılabilir dosya, betik veya sahte medya imzası tespit edilmedi.";
+        list.classList.add("hidden");
+        warn.classList.add("hidden");
+      } else {
+        box.classList.remove("shield-ok");
+        box.classList.add("shield-warn");
+        $("shield-scan-summary").textContent =
+          `${count} adet şüpheli/tehlikeli dosya tespit edildi ve MovieServer tarafından tamamen engellendi.`;
+        for (const f of s.suspicious_files || []) {
+          const li = document.createElement("li");
+          li.textContent = `${f.name} — ${f.reason}`;
+          list.appendChild(li);
+        }
+        list.classList.remove("hidden");
+        warn.classList.remove("hidden");
+      }
+
+      const fwBadge = $("shield-fw-badge");
+      fwBadge.classList.remove("pill-ok", "pill-warn");
+      if (s.firewall_isolated === true) {
+        fwBadge.textContent = "Windows Çıkış İzolasyonu Aktif";
+        fwBadge.classList.add("pill-ok");
+      } else if (s.firewall_isolated === false) {
+        fwBadge.textContent = "İzolasyon Kuralı Bulunamadı";
+        fwBadge.classList.add("pill-warn");
+      } else {
+        fwBadge.textContent = "İşletim Sistemi Kuralı Gerekli";
+      }
+
+      $("shield-fw-rules").textContent = s.firewall_rules || "";
+    } catch (e) {
+      showToast(`Güvenlik durumu alınamadı: ${e.message}`);
+    }
   }
 
   function renderStudioMediaList() {
@@ -974,7 +1033,22 @@
   $("studio-copy-url-btn").addEventListener("click", copyLanUrl);
   $("studio-btn").addEventListener("click", () => openStudio("setup"));
   $("host-studio-btn").addEventListener("click", () => openStudio("setup"));
+  $("host-shield-alert-btn").addEventListener("click", () => openStudio("shield"));
   $("empty-studio-btn").addEventListener("click", () => openStudio("setup"));
+  $("shield-rescan-btn").addEventListener("click", async () => {
+    await triggerRescan();
+    await loadShieldStatus();
+  });
+  $("shield-copy-rules-btn").addEventListener("click", async () => {
+    const rules = $("shield-fw-rules").textContent || "";
+    if (!rules) return;
+    try {
+      await navigator.clipboard.writeText(rules);
+      showToast("Güvenlik duvarı ve USB kuralları kopyalandı!");
+    } catch (_) {
+      showToast("Kurallar kopyalanamadı, elle seçip kopyalayın.");
+    }
+  });
   $("studio-close-btn").addEventListener("click", () => $("studio-modal").classList.add("hidden"));
   document.querySelectorAll(".studio-tab").forEach((b) => {
     b.addEventListener("click", () => switchStudioTab(b.dataset.stab));

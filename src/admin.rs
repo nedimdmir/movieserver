@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path as StdPath, PathBuf};
 use std::sync::Arc;
 
+use crate::config::firewall_rules_text;
 use crate::library::Category;
 use crate::rescan_now;
 use crate::security::detect_image_magic;
@@ -527,4 +528,59 @@ pub async fn delete_media_poster_handler(
 
     let _ = rescan_now(&state).await;
     Json(serde_json::json!({ "ok": true })).into_response()
+}
+
+fn check_windows_firewall_isolated() -> Option<bool> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::process::Stdio;
+        let ok = std::process::Command::new("netsh")
+            .args([
+                "advfirewall",
+                "firewall",
+                "show",
+                "rule",
+                "name=MovieServer-Block-Outbound-LAN-192",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        Some(ok)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
+pub async fn security_status_handler(State(state): State<Arc<AppState>>) -> Response {
+    let port = state.config.port;
+    let lan_url = state.lan_url.read().await.clone();
+    let (suspicious_count, rejected_count, suspicious_files) = {
+        let lib = state.library.read().await;
+        (
+            lib.suspicious_count,
+            lib.rejected_count,
+            lib.suspicious_files.clone(),
+        )
+    };
+    let firewall_isolated = tokio::task::spawn_blocking(check_windows_firewall_isolated)
+        .await
+        .ok()
+        .flatten();
+    let firewall_rules = firewall_rules_text(port);
+
+    Json(serde_json::json!({
+        "port": port,
+        "lan_url": lan_url,
+        "suspicious_count": suspicious_count,
+        "rejected_count": rejected_count,
+        "suspicious_files": suspicious_files,
+        "firewall_isolated": firewall_isolated,
+        "firewall_rules": firewall_rules
+    }))
+    .into_response()
 }
