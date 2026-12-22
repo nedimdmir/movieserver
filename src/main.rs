@@ -62,6 +62,7 @@ async fn bind_listener(
     ))
 }
 
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 struct ServerReady {
     port: u16,
     app_name: String,
@@ -142,6 +143,7 @@ fn main() {
     }
 
     let (ready_tx, ready_rx) = mpsc::channel::<Result<ServerReady, String>>();
+    #[cfg_attr(not(feature = "desktop"), allow(unused_variables))]
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
 
     let server_thread = std::thread::spawn(move || {
@@ -239,6 +241,7 @@ fn main() {
         });
     });
 
+    #[cfg_attr(not(feature = "desktop"), allow(unused_variables))]
     let ready = match ready_rx.recv() {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => {
