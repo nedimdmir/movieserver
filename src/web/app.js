@@ -132,19 +132,15 @@
     const logoEl = $("brand-logo-img");
     const splashLogoEl = $("splash-logo-img");
     const studioLogoEl = $("studio-logo-preview");
-    if (state.branding.has_logo_image) {
-      const url = `/api/branding/image/logo?v=${state.brandingBust}`;
-      logoEl.src = url;
-      logoEl.classList.remove("hidden");
-      splashLogoEl.src = url;
-      splashLogoEl.classList.remove("hidden");
-      studioLogoEl.src = url;
-      studioLogoEl.classList.remove("hidden");
-    } else {
-      logoEl.classList.add("hidden");
-      splashLogoEl.classList.add("hidden");
-      studioLogoEl.classList.add("hidden");
-    }
+    const logoUrl = state.branding.has_logo_image
+      ? `/api/branding/image/logo?v=${state.brandingBust}`
+      : "/assets/logo.png";
+    logoEl.src = logoUrl;
+    logoEl.classList.remove("hidden");
+    splashLogoEl.src = logoUrl;
+    splashLogoEl.classList.remove("hidden");
+    studioLogoEl.src = logoUrl;
+    studioLogoEl.classList.remove("hidden");
 
     const splashBgEl = $("splash-bg-img");
     const studioSplashEl = $("studio-splash-preview");

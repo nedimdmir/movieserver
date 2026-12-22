@@ -11,6 +11,7 @@ pub struct Config {
     pub data_dir_explicit: bool,
     pub pin: Option<String>,
     pub allow_non_lan: bool,
+    pub headless: bool,
     pub no_open: bool,
     pub max_transcodes: usize,
     pub max_connections: usize,
@@ -29,6 +30,7 @@ impl Default for Config {
             data_dir_explicit: false,
             pin: None,
             allow_non_lan: false,
+            headless: false,
             no_open: false,
             max_transcodes: 2,
             max_connections: 64,
@@ -59,7 +61,14 @@ where
             "-V" | "--version" => return Ok(CliAction::Version),
             "--print-firewall-rules" => print_fw = true,
             "--allow-non-lan" => cfg.allow_non_lan = true,
-            "--no-open" => cfg.no_open = true,
+            "--headless" => {
+                cfg.headless = true;
+                cfg.no_open = true;
+            }
+            "--no-open" => {
+                cfg.no_open = true;
+                cfg.headless = true;
+            }
             "--host" => {
                 cfg.host = iter.next().ok_or("--host requires a value")?;
             }
@@ -148,7 +157,8 @@ SECENEKLER:
   --max-connections <N>    Maksimum es zamanli baglanti (varsayilan: 64)
   --rescan-secs <SN>       Otomatik klasor tarama araligi (varsayilan: 300)
   --allow-non-lan          Yerel ag (LAN) disi IP'lere izin ver (onerilmez)
-  --no-open                Baslangicta tarayiciyi otomatik acma
+  --headless               Pencere acmadan arka plan/sunucu modunda calis
+  --no-open                --headless icin takma ad
   --print-firewall-rules   Windows/Linux/macOS guvenlik duvari kurallarini yazdir
   -V, --version            Surum ve SHA-256 ozet bilgisini yazdir
   -h, --help               Bu yardim metnini goster

@@ -40,6 +40,8 @@ use crate::transcode::{detect_ffmpeg, transcode_handler};
 const INDEX_HTML: &str = include_str!("web/index.html");
 const STYLE_CSS: &str = include_str!("web/style.css");
 const APP_JS: &str = include_str!("web/app.js");
+const LOGO_PNG: &[u8] = include_bytes!("../assets/logo.png");
+const FAVICON_ICO: &[u8] = include_bytes!("../assets/icon.ico");
 const MAX_IMAGE_UPLOAD_BYTES: usize = 10 * 1024 * 1024;
 
 pub struct AppState {
@@ -166,6 +168,8 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/", get(index_handler))
         .route("/assets/style.css", get(style_handler))
         .route("/assets/app.js", get(script_handler))
+        .route("/assets/logo.png", get(logo_png_handler))
+        .route("/favicon.ico", get(favicon_handler))
         .route("/api/branding", get(branding_handler))
         .route("/api/branding/theme.css", get(branding_theme_css_handler))
         .route("/api/branding/image/{kind}", get(branding_image_handler))
@@ -222,6 +226,28 @@ async fn script_handler() -> Response {
             "application/javascript; charset=utf-8",
         )],
         APP_JS,
+    )
+        .into_response()
+}
+
+async fn logo_png_handler() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        LOGO_PNG,
+    )
+        .into_response()
+}
+
+async fn favicon_handler() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "image/x-icon"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        FAVICON_ICO,
     )
         .into_response()
 }

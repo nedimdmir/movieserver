@@ -4,7 +4,7 @@ Ev ağında çalışan, **tek dosyalı (single binary)**, **Rust** ile yazılmı
 
 ## Öne Çıkan Özellikler
 
-- **Tek Tıkla, Sıfır Kurulum:** `movieserver.exe` (veya Linux/macOS binary) dosyasına çift tıklayın; port doluysa otomatik boş port bulur ve tarayıcınızı açar.
+- **Tek Tıkla Gerçek Masaüstü Uygulaması:** `movieserver.exe` (veya Linux/macOS binary) dosyasına çift tıklayın; **CMD penceresi ve harici tarayıcı açılmaz**, özel logolu kendi uygulama penceresi doğrudan açılır. Sunucu/NAS için `--headless` modu da desteklenir.
 - **Yönetim Stüdyosu (Yalnızca Ana Bilgisayarda):**
   - **Bağlantı & Klasör:** TV/telefon için yerel IP adresini tek tıkla kopyalayın, görsel klasör seçici ile film klasörünüzü seçin.
   - **Medya, Kapak & Etiket Düzenleyici:** Her film/dizi/video için başlık, yıl, kategori, etiket, açıklama ve özel kapak görseli (JPG/PNG/WebP) yükleyin.
@@ -21,7 +21,7 @@ Ağ/bilgisayar izolasyonu ve virüs korumasının sınırları hakkında **mutla
 ## Hızlı Başlangıç (Tek Tıkla)
 
 1. Release sayfasından işletim sisteminize uygun tek dosyayı indirin (veya kaynak koddan derleyin).
-2. Dosyaya **çift tıklayın** (`movieserver.exe` / `./movieserver`). Sunucu otomatik başlar ve tarayıcıda **Yönetim Stüdyosu** açılır.
+2. Dosyaya **çift tıklayın** (`movieserver.exe` / `./movieserver`). CMD veya harici tarayıcı açılmadan **MovieServer uygulama penceresi** doğrudan açılır.
 3. Üstteki **Stüdyo** düğmesinden:
    - **Bağlantı & Klasör:** Bilgisayarınızdaki film klasörünü seçin (**Kaydet ve Yeniden Tara**).
    - **Medya, Kapak & Etiket:** Her içeriğin kapak resmini, başlığını, etiketlerini ve açıklamasını doldurun.
@@ -57,7 +57,8 @@ media/
 | `--max-connections <N>` | `64` | Eş zamanlı maksimum bağlantı |
 | `--rescan-secs <SN>` | `300` | Otomatik klasör tarama aralığı |
 | `--allow-non-lan` | Kapalı | Yerel ağ dışı IP'lere izin ver (önerilmez) |
-| `--no-open` | Kapalı | Başlangıçta tarayıcıyı otomatik açma |
+| `--headless` | Kapalı | Pencere açmadan arka plan / sunucu modunda çalıştır |
+| `--no-open` | Kapalı | `--headless` için takma ad |
 | `--print-firewall-rules` | — | Windows/Linux/macOS güvenlik duvarı kurallarını yazdır |
 | `-V, --version` | — | Sürüm ve çalışan binary SHA-256 özetini yazdır |
 

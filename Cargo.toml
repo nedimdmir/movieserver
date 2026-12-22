@@ -1,9 +1,14 @@
 [package]
 name = "movieserver"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Cross-platform single-binary secure LAN home media server"
+description = "Cross-platform single-binary secure LAN home media server & desktop app"
 license = "MIT"
+build = "build.rs"
+
+[features]
+default = ["desktop"]
+desktop = ["dep:tao", "dep:wry"]
 
 [dependencies]
 axum = "0.8"
@@ -13,6 +18,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 encoding_rs = "0.8"
+tao = { version = "0.34", optional = true }
+wry = { version = "0.53", optional = true }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [profile.release]
 opt-level = 3
