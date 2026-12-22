@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MovieServer — Ev Medya Sunucusu</title>
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+  <!-- PIN Login Overlay -->
+  <div id="pin-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pin-title">
+    <div class="dialog-card pin-card">
+      <div class="brand pin-brand">MOVIESERVER</div>
+      <h2 id="pin-title">Ev İçi Giriş PIN'i</h2>
+      <p class="muted">Devam etmek için sunucuda ayarlanan PIN kodunu girin.</p>
+      <form id="pin-form">
+        <input id="pin-input" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN kodu" maxlength="32" required>
+        <p id="pin-error" class="error-text hidden"></p>
+        <button type="submit" class="btn btn-primary btn-block">Giriş Yap</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Top Navigation -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="brand" id="logo-btn">MOVIESERVER</button>
+      <nav class="nav-tabs" aria-label="Ana menü">
+        <button type="button" class="nav-btn active" data-tab="home">Ana Sayfa</button>
+        <button type="button" class="nav-btn" data-tab="movies">Filmler</button>
+        <button type="button" class="nav-btn" data-tab="series">Diziler</button>
+        <button type="button" class="nav-btn" data-tab="videos">Videolar</button>
+      </nav>
+    </div>
+    <div class="topbar-right">
+      <input id="search-input" class="search-input" type="search" placeholder="Film, dizi, video ara..." aria-label="İçerik ara">
+      <div class="profile-wrap">
+        <select id="profile-select" class="select-ctrl" aria-label="Profil seç"></select>
+        <button type="button" id="add-profile-btn" class="icon-btn" title="Yeni profil ekle" aria-label="Yeni profil ekle">+</button>
+      </div>
+      <button type="button" id="rescan-btn" class="icon-btn" title="Klasörü yeniden tara" aria-label="Yeniden tara">&#x21BB;</button>
+      <button type="button" id="info-btn" class="btn btn-ghost" aria-label="Bağlantı ve Güvenlik">Güvenlik</button>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main id="main-content">
+    <section id="hero" class="hero hidden">
+      <div class="hero-backdrop"></div>
+      <div class="hero-content">
+        <span id="hero-badge" class="badge"></span>
+        <h1 id="hero-title"></h1>
+        <p id="hero-meta" class="hero-meta"></p>
+        <div class="hero-actions">
+          <button type="button" id="hero-play-btn" class="btn btn-primary">&#x25B6; Oynat</button>
+          <button type="button" id="hero-info-btn" class="btn btn-secondary">Detaylar</button>
+        </div>
+      </div>
+    </section>
+
+    <div id="sections-container" class="sections-container"></div>
+    <div id="empty-state" class="empty-state hidden">
+      <h2>Henüz medya bulunamadı</h2>
+      <p>Sunucunun <code>media</code> klasörüne MP4, WebM, MKV veya AVI dosyalarınızı bırakın ve yeniden tara düğmesine basın.</p>
+      <p class="muted">Önerilen yapı: <code>media/Filmler</code>, <code>media/Diziler</code>, <code>media/Videolar</code></p>
+      <button type="button" id="empty-rescan-btn" class="btn btn-primary">Klasörü Şimdi Tara</button>
+    </div>
+  </main>
+
+  <!-- Series Episode Picker Modal -->
+  <div id="series-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="series-modal-title">
+    <div class="dialog-card series-card">
+      <div class="dialog-header">
+        <div>
+          <h2 id="series-modal-title"></h2>
+          <p id="series-modal-meta" class="muted"></p>
+        </div>
+        <button type="button" id="series-close-btn" class="icon-btn" aria-label="Kapat">&#x2715;</button>
+      </div>
+      <div id="season-tabs" class="season-tabs"></div>
+      <div id="episode-list" class="episode-list"></div>
+    </div>
+  </div>
+
+  <!-- Connection & Security Info Modal -->
+  <div id="info-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="info-modal-title">
+    <div class="dialog-card info-card">
+      <div class="dialog-header">
+        <h2 id="info-modal-title">Bağlantı &amp; Güvenlik Durumu</h2>
+        <button type="button" id="info-close-btn" class="icon-btn" aria-label="Kapat">&#x2715;</button>
+      </div>
+      <div class="info-grid">
+        <div class="info-box">
+          <span class="info-label">TV / Telefon / Diğer PC Adresi</span>
+          <strong id="info-lan-url" class="info-value">-</strong>
+        </div>
+        <div class="info-box">
+          <span class="info-label">İçerik Sayısı</span>
+          <strong id="info-media-count" class="info-value">-</strong>
+        </div>
+        <div class="info-box">
+          <span class="info-label">LAN Koruması</span>
+          <strong id="info-lan-only" class="info-value">-</strong>
+        </div>
+        <div class="info-box">
+          <span class="info-label">FFmpeg Dönüştürme</span>
+          <strong id="info-ffmpeg" class="info-value">-</strong>
+        </div>
+        <div class="info-box">
+          <span class="info-label">PIN Koruması</span>
+          <strong id="info-pin" class="info-value">-</strong>
+        </div>
+        <div class="info-box">
+          <span class="info-label">Reddedilen Şüpheli Dosya</span>
+          <strong id="info-rejected" class="info-value">-</strong>
+        </div>
+      </div>
+      <div class="info-box hash-box">
+        <span class="info-label">Binary SHA-256 Özeti</span>
+        <code id="info-sha256" class="sha-text">-</code>
+      </div>
+      <div class="security-note">
+        <h3>Aktif Korumalar</h3>
+        <ul>
+          <li>Salt-okunur medya sunumu (yükleme veya silme uç noktası yok)</li>
+          <li>Uzantı + sihirli bayt (magic byte) doğrulaması (sahte EXE/HTML reddedilir)</li>
+          <li>Sıkı CSP ve XSS temizlemeli altyazı motoru</li>
+          <li>Dizin dışı geçiş (<code>..</code>) ve symlink izolasyonu</li>
+          <li>Dış internete sıfır bağlantı (yalnızca yerel ağ)</li>
+        </ul>
+        <p class="muted">Not: Medya bilgisayarının işletim sistemi virüsten etkilenirse hiçbir uygulama tek başına tam koruma sağlayamaz. Ağ izolasyonu için <code>movieserver --print-firewall-rules</code> çıktısındaki güvenlik duvarı / VLAN kurallarını uygulayın.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Profile Modal -->
+  <div id="profile-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+    <div class="dialog-card profile-card">
+      <div class="dialog-header">
+        <h2 id="profile-modal-title">Yeni Profil</h2>
+        <button type="button" id="profile-close-btn" class="icon-btn" aria-label="Kapat">&#x2715;</button>
+      </div>
+      <form id="profile-form">
+        <input id="profile-name-input" type="text" maxlength="24" placeholder="Örn: Salon TV, Çocuklar" required>
+        <p id="profile-error" class="error-text hidden"></p>
+        <button type="submit" class="btn btn-primary btn-block">Profil Ekle</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Fullscreen Video Player Overlay -->
+  <div id="player-overlay" class="player-overlay hidden" role="dialog" aria-modal="true" aria-label="Video oynatıcı">
+    <div class="player-topbar">
+      <button type="button" id="player-back-btn" class="btn btn-ghost">&#x2190; Geri</button>
+      <div class="player-heading">
+        <span id="player-title"></span>
+        <span id="player-subtitle-meta" class="muted"></span>
+      </div>
+      <div class="player-controls-top">
+        <select id="player-mode-select" class="select-ctrl" aria-label="Oynatma modu">
+          <option value="direct">Doğrudan</option>
+          <option value="copy">Hızlı Dönüştür</option>
+          <option value="transcode">Tam Dönüştür</option>
+        </select>
+        <select id="player-sub-select" class="select-ctrl" aria-label="Altyazı seç">
+          <option value="-1">Altyazı Kapalı</option>
+        </select>
+        <button type="button" id="player-sub-size-btn" class="btn btn-ghost" title="Altyazı boyutu">Aa</button>
+        <button type="button" id="player-next-btn" class="btn btn-primary hidden">Sonraki Bölüm &#x25B6;</button>
+        <button type="button" id="player-fs-btn" class="icon-btn" title="Tam ekran" aria-label="Tam ekran">&#x26F6;</button>
+      </div>
+    </div>
+    <div class="player-stage">
+      <video id="video-el" controls playsinline preload="metadata" crossorigin="same-origin" class="sub-size-md"></video>
+      <div id="player-notice" class="player-notice hidden"></div>
+    </div>
+    <div class="player-hints muted">
+      Boşluk/Enter: Oynat-Duraklat &bull; Sol/Sağ Ok: ±10 sn &bull; F: Tam ekran &bull; M: Sessiz &bull; C: Altyazı &bull; Esc: Çıkış
+    </div>
+  </div>
+
+  <!-- Toast notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/assets/app.js"></script>
+</body>
+</html>

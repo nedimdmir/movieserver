@@ -1,0 +1,340 @@
+use movieserver::config::Config;
+use movieserver::library::{parse_media_filename, Category};
+use movieserver::security::{canonical_within, is_lan_ip, verify_magic_bytes};
+use movieserver::state::AppPersistentState;
+use movieserver::streaming::parse_range_header;
+use movieserver::subtitles::load_sanitized_vtt;
+use movieserver::{build_app, init_app_state};
+use std::fs;
+use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+fn make_temp_dir(label: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("movieserver_test_{label}_{nanos}"));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn minimal_mp4_bytes() -> Vec<u8> {
+    let mut v = vec![0x00, 0x00, 0x00, 0x18];
+    v.extend_from_slice(b"ftypisom");
+    v.extend_from_slice(&[0x00; 32]);
+    v
+}
+
+#[test]
+fn magic_bytes_accepts_valid_and_rejects_disguised() {
+    let dir = make_temp_dir("magic");
+
+    let mp4 = dir.join("movie.mp4");
+    fs::write(&mp4, minimal_mp4_bytes()).unwrap();
+    assert_eq!(verify_magic_bytes(&mp4, "mp4").unwrap(), "video/mp4");
+
+    let mkv = dir.join("clip.mkv");
+    fs::write(&mkv, [0x1A, 0x45, 0xDF, 0xA3, 0x93, 0x42, 0x82, 0x88]).unwrap();
+    assert_eq!(verify_magic_bytes(&mkv, "mkv").unwrap(), "video/x-matroska");
+
+    let webm = dir.join("clip.webm");
+    fs::write(&webm, [0x1A, 0x45, 0xDF, 0xA3, 0x01, 0x02, 0x03, 0x04]).unwrap();
+    assert_eq!(verify_magic_bytes(&webm, "webm").unwrap(), "video/webm");
+
+    let avi = dir.join("old.avi");
+    fs::write(&avi, b"RIFF\x24\x00\x00\x00AVI LIST").unwrap();
+    assert_eq!(verify_magic_bytes(&avi, "avi").unwrap(), "video/x-msvideo");
+
+    let jpg = dir.join("poster.jpg");
+    fs::write(&jpg, [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]).unwrap();
+    assert_eq!(verify_magic_bytes(&jpg, "jpg").unwrap(), "image/jpeg");
+
+    let png = dir.join("poster.png");
+    fs::write(&png, [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00]).unwrap();
+    assert_eq!(verify_magic_bytes(&png, "png").unwrap(), "image/png");
+
+    // Disguised malicious files must be rejected.
+    let fake_exe = dir.join("virus.mp4");
+    fs::write(&fake_exe, b"MZ\x90\x00\x03\x00\x00\x00PEfake").unwrap();
+    assert!(verify_magic_bytes(&fake_exe, "mp4").is_err());
+
+    let fake_elf = dir.join("linux.mkv");
+    fs::write(&fake_elf, b"\x7fELF\x02\x01\x01\x00payload").unwrap();
+    assert!(verify_magic_bytes(&fake_elf, "mkv").is_err());
+
+    let fake_html = dir.join("xss.mp4");
+    fs::write(&fake_html, b"<script>alert(1)</script>").unwrap();
+    assert!(verify_magic_bytes(&fake_html, "mp4").is_err());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lan_ip_filter_behaves_correctly() {
+    for addr in [
+        "127.0.0.1",
+        "192.168.1.42",
+        "10.0.0.5",
+        "172.16.0.1",
+        "172.31.255.254",
+        "::1",
+        "fc00::1",
+        "fd12:3456::1",
+        "fe80::1",
+        "::ffff:192.168.1.10",
+    ] {
+        let ip: IpAddr = addr.parse().unwrap();
+        assert!(is_lan_ip(ip), "expected LAN IP: {addr}");
+    }
+
+    for addr in [
+        "8.8.8.8",
+        "1.1.1.1",
+        "172.32.0.1",
+        "192.169.1.1",
+        "2001:4860:4860::8888",
+        "::ffff:8.8.8.8",
+    ] {
+        let ip: IpAddr = addr.parse().unwrap();
+        assert!(!is_lan_ip(ip), "expected non-LAN IP: {addr}");
+    }
+}
+
+#[test]
+fn canonical_within_blocks_traversal() {
+    let base = make_temp_dir("canon");
+    let inside = base.join("media");
+    let outside = base.join("secret.txt");
+    fs::create_dir_all(&inside).unwrap();
+    fs::write(&outside, b"top secret").unwrap();
+    let canon_root = fs::canonicalize(&inside).unwrap();
+
+    assert!(canonical_within(&canon_root, &inside.join("..").join("secret.txt")).is_none());
+
+    let valid = inside.join("ok.mp4");
+    fs::write(&valid, minimal_mp4_bytes()).unwrap();
+    assert!(canonical_within(&canon_root, &valid).is_some());
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn subtitle_sanitization_and_turkish_encoding() {
+    let dir = make_temp_dir("sub");
+    let sub_path = dir.join("test.tr.srt");
+
+    // Windows-1254 bytes for Turkish characters: ğ ü ş ı ö ç
+    let mut raw: Vec<u8> = Vec::new();
+    raw.extend_from_slice(b"1\r\n00:00:01,200 --> 00:00:04,500\r\n");
+    raw.extend_from_slice(b"<i>Merhaba</i> <script>alert(1)</script><img src=x onerror=alert(2)> ");
+    raw.extend_from_slice(&[0xF0, 0xFC, 0xFE, 0xFD, 0xF6, 0xE7]); // ğüşıöç in Windows-1254
+    raw.extend_from_slice(b"\r\n");
+    fs::write(&sub_path, raw).unwrap();
+
+    let vtt = load_sanitized_vtt(&sub_path).unwrap();
+    assert!(vtt.starts_with("WEBVTT"));
+    assert!(vtt.contains("00:00:01.200 --> 00:00:04.500"));
+    assert!(vtt.contains("<i>Merhaba</i>"));
+    assert!(vtt.contains("ğüşıöç"));
+    assert!(!vtt.to_lowercase().contains("<script"));
+    assert!(!vtt.to_lowercase().contains("alert(1)"));
+    assert!(!vtt.to_lowercase().contains("<img"));
+    assert!(!vtt.to_lowercase().contains("onerror"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn media_filename_parser_handles_movies_and_series() {
+    let movie = parse_media_filename("Inception.2010.1080p.BluRay.x264", &["Filmler".into()]);
+    assert_eq!(movie.category, Category::Movie);
+    assert_eq!(movie.title, "Inception");
+    assert_eq!(movie.year, Some(2010));
+
+    let ep1 = parse_media_filename("Dark.S01E02.Lies.1080p.WEB-DL", &["Diziler".into()]);
+    assert_eq!(ep1.category, Category::Series);
+    assert_eq!(ep1.series_name.as_deref(), Some("Dark"));
+    assert_eq!(ep1.season, Some(1));
+    assert_eq!(ep1.episode, Some(2));
+    assert_eq!(ep1.title, "Lies");
+
+    let ep2 = parse_media_filename("Lost 2x05 Found", &[]);
+    assert_eq!(ep2.category, Category::Series);
+    assert_eq!(ep2.season, Some(2));
+    assert_eq!(ep2.episode, Some(5));
+}
+
+#[test]
+fn range_header_parser() {
+    assert_eq!(parse_range_header("bytes=0-15", 100), Ok((0, 15)));
+    assert_eq!(parse_range_header("bytes=10-", 100), Ok((10, 99)));
+    assert_eq!(parse_range_header("bytes=-5", 100), Ok((95, 99)));
+    assert_eq!(parse_range_header("bytes=90-500", 100), Ok((90, 99)));
+    assert!(parse_range_header("bytes=100-120", 100).is_err());
+    assert!(parse_range_header("bytes=20-10", 100).is_err());
+    assert!(parse_range_header("bytes=0-1, 2-3", 100).is_err());
+    assert!(parse_range_header("items=0-5", 100).is_err());
+}
+
+#[test]
+fn persistent_state_roundtrip_and_validation() {
+    let dir = make_temp_dir("state");
+    let mut s = AppPersistentState::default();
+    assert_eq!(s.add_profile("Salon TV").unwrap(), "Salon TV");
+    assert!(s.add_profile("bad/name!").is_err());
+    assert!(s.update_progress("Salon TV", "deadbeef01020304", 120.5, 600.0).is_ok());
+    assert!(s.update_progress("Unknown", "deadbeef01020304", 10.0, 100.0).is_err());
+    s.save(&dir).unwrap();
+
+    let loaded = AppPersistentState::load(&dir);
+    assert!(loaded.profiles.contains(&"Salon TV".to_string()));
+    assert_eq!(
+        loaded.progress["Salon TV::deadbeef01020304"].position,
+        120.5
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+async fn raw_http_request(addr: SocketAddr, req: &str) -> (String, Vec<u8>) {
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    stream.write_all(req.as_bytes()).await.unwrap();
+    let mut buf = Vec::new();
+    stream.read_to_end(&mut buf).await.unwrap();
+    let split = buf
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .unwrap_or_else(|| panic!("missing HTTP header terminator; raw={:?}", String::from_utf8_lossy(&buf)));
+    let head = String::from_utf8_lossy(&buf[..split]).to_string();
+    let body = buf[split + 4..].to_vec();
+    (head, body)
+}
+
+#[tokio::test]
+async fn end_to_end_http_security_streaming_subtitles_and_pin() {
+    let root = make_temp_dir("e2e");
+    let media_dir = root.join("media");
+    let data_dir = root.join("data");
+    fs::create_dir_all(media_dir.join("Filmler")).unwrap();
+
+    // Valid MP4 + malicious fake MP4 + XSS subtitle
+    let mp4_data = minimal_mp4_bytes();
+    fs::write(media_dir.join("Filmler").join("Demo.2026.mp4"), &mp4_data).unwrap();
+    fs::write(
+        media_dir.join("Filmler").join("Demo.2026.tr.srt"),
+        "1\n00:00:00,500 --> 00:00:02,000\n<i>Selam</i><script>alert(1)</script>\n",
+    )
+    .unwrap();
+    fs::write(
+        media_dir.join("Filmler").join("virus.mp4"),
+        b"MZ\x90\x00disguised_exe",
+    )
+    .unwrap();
+
+    let cfg = Config {
+        host: "127.0.0.1".to_string(),
+        port: 0,
+        media_dir,
+        data_dir,
+        pin: Some("4321".to_string()),
+        ..Config::default()
+    };
+    let state = init_app_state(cfg).unwrap();
+    let app = build_app(state);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+
+    // 1) Index has strict security headers.
+    let (head, body) = raw_http_request(
+        addr,
+        "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(head.starts_with("HTTP/1.1 200 OK"), "unexpected head: {head}");
+    let head_lower = head.to_lowercase();
+    assert!(head_lower.contains("content-security-policy:"));
+    assert!(head_lower.contains("x-content-type-options: nosniff"));
+    assert!(head_lower.contains("x-frame-options: deny"));
+    assert!(String::from_utf8_lossy(&body).contains("MOVIESERVER"));
+
+    // 2) Protected API returns 401 before PIN login.
+    let (unauth_head, _) = raw_http_request(
+        addr,
+        "GET /api/library HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(unauth_head.starts_with("HTTP/1.1 401"), "got: {unauth_head}");
+
+    // 3) Login with valid PIN and extract cookie.
+    let login_body = r#"{"pin":"4321"}"#;
+    let login_req = format!(
+        "POST /api/auth/login HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        login_body.len(),
+        login_body
+    );
+    let (login_head, _) = raw_http_request(addr, &login_req).await;
+    assert!(login_head.starts_with("HTTP/1.1 200"), "got: {login_head}");
+    let cookie_line = login_head
+        .lines()
+        .find(|l| l.to_ascii_lowercase().starts_with("set-cookie:"))
+        .expect("missing set-cookie");
+    let cookie = cookie_line
+        .split_once(':')
+        .unwrap()
+        .1
+        .trim()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(login_head.to_ascii_lowercase().contains("httponly"));
+    assert!(login_head.to_ascii_lowercase().contains("samesite=strict"));
+
+    // 4) Library contains only the valid MP4, rejecting disguised virus.mp4.
+    let lib_req = format!(
+        "GET /api/library HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"
+    );
+    let (lib_head, lib_body) = raw_http_request(addr, &lib_req).await;
+    assert!(lib_head.starts_with("HTTP/1.1 200"));
+    let lib_json: serde_json::Value = serde_json::from_slice(&lib_body).unwrap();
+    let movies = lib_json["movies"].as_array().unwrap();
+    assert_eq!(movies.len(), 1);
+    assert_eq!(movies[0]["title"], "Demo");
+    assert_eq!(lib_json["rejected_count"], 1);
+    let media_id = movies[0]["id"].as_str().unwrap();
+
+    // 5) HTTP Range request returns 206 Partial Content with exact bytes.
+    let stream_req = format!(
+        "GET /api/stream/{media_id} HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nRange: bytes=0-7\r\nConnection: close\r\n\r\n"
+    );
+    let (stream_head, stream_body) = raw_http_request(addr, &stream_req).await;
+    assert!(stream_head.starts_with("HTTP/1.1 206"), "got: {stream_head}");
+    assert!(stream_head.to_ascii_lowercase().contains("content-range: bytes 0-7/"));
+    assert_eq!(stream_body, &mp4_data[..8]);
+
+    // 6) Subtitle endpoint returns sanitized WebVTT.
+    let sub_req = format!(
+        "GET /api/subtitle/{media_id}/0 HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"
+    );
+    let (sub_head, sub_body) = raw_http_request(addr, &sub_req).await;
+    assert!(sub_head.starts_with("HTTP/1.1 200"));
+    let vtt = String::from_utf8_lossy(&sub_body);
+    assert!(vtt.contains("WEBVTT"));
+    assert!(vtt.contains("<i>Selam</i>"));
+    assert!(!vtt.to_lowercase().contains("script"));
+
+    server.abort();
+    let _ = fs::remove_dir_all(&root);
+}

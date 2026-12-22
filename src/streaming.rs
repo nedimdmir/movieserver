@@ -1,0 +1,247 @@
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use std::io::SeekFrom;
+use std::path::Path as StdPath;
+use std::process::Stdio;
+use std::sync::Arc;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::process::Command;
+use tokio_util::io::ReaderStream;
+
+use crate::security::{canonical_within, verify_magic_bytes};
+use crate::AppState;
+
+const STREAM_CHUNK_SIZE: usize = 64 * 1024;
+
+/// Parses a single HTTP `Range: bytes=...` header into an inclusive `(start, end)` byte range.
+pub fn parse_range_header(header_val: &str, file_size: u64) -> Result<(u64, u64), ()> {
+    if file_size == 0 {
+        return Err(());
+    }
+    let spec = header_val.trim().strip_prefix("bytes=").ok_or(())?;
+    // Reject multi-range requests to keep streaming simple and safe.
+    if spec.contains(',') {
+        return Err(());
+    }
+    let (start_s, end_s) = spec.split_once('-').ok_or(())?;
+    let start_s = start_s.trim();
+    let end_s = end_s.trim();
+
+    if start_s.is_empty() {
+        // Suffix range: bytes=-N
+        let suffix = end_s.parse::<u64>().map_err(|_| ())?;
+        if suffix == 0 {
+            return Err(());
+        }
+        let start = file_size.saturating_sub(suffix);
+        return Ok((start, file_size - 1));
+    }
+
+    let start = start_s.parse::<u64>().map_err(|_| ())?;
+    if start >= file_size {
+        return Err(());
+    }
+
+    let end = if end_s.is_empty() {
+        file_size - 1
+    } else {
+        end_s.parse::<u64>().map_err(|_| ())?.min(file_size - 1)
+    };
+
+    if start > end {
+        return Err(());
+    }
+    Ok((start, end))
+}
+
+pub async fn stream_media_handler(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let item = {
+        let lib = state.library.read().await;
+        lib.items.get(&id).cloned()
+    };
+    let Some(item) = item else {
+        return (StatusCode::NOT_FOUND, "Media not found").into_response();
+    };
+
+    // Re-verify path containment and magic bytes at serve time (mitigates TOCTOU file swaps).
+    let Some(safe_path) = canonical_within(&state.canonical_media_dir, &item.path) else {
+        return (StatusCode::FORBIDDEN, "Invalid media path").into_response();
+    };
+    let Ok(mime) = verify_magic_bytes(&safe_path, &item.extension) else {
+        return (StatusCode::FORBIDDEN, "Media failed integrity verification").into_response();
+    };
+
+    let Ok(mut file) = tokio::fs::File::open(&safe_path).await else {
+        return (StatusCode::NOT_FOUND, "Cannot open media file").into_response();
+    };
+    let Ok(meta) = file.metadata().await else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "Cannot stat media file").into_response();
+    };
+    let file_size = meta.len();
+
+    let range_hdr = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+
+    if let Some(range_str) = range_hdr {
+        let Ok((start, end)) = parse_range_header(range_str, file_size) else {
+            return Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{file_size}"))
+                .body(Body::empty())
+                .unwrap_or_else(|_| StatusCode::RANGE_NOT_SATISFIABLE.into_response());
+        };
+
+        if file.seek(SeekFrom::Start(start)).await.is_err() {
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Seek failed").into_response();
+        }
+        let chunk_len = end - start + 1;
+        let stream = ReaderStream::with_capacity(file.take(chunk_len), STREAM_CHUNK_SIZE);
+
+        Response::builder()
+            .status(StatusCode::PARTIAL_CONTENT)
+            .header(header::CONTENT_TYPE, HeaderValue::from_static(mime))
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(
+                header::CONTENT_RANGE,
+                format!("bytes {start}-{end}/{file_size}"),
+            )
+            .header(header::CONTENT_LENGTH, chunk_len.to_string())
+            .header(header::CONTENT_DISPOSITION, "inline")
+            .body(Body::from_stream(stream))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    } else {
+        let stream = ReaderStream::with_capacity(file, STREAM_CHUNK_SIZE);
+        Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, HeaderValue::from_static(mime))
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CONTENT_LENGTH, file_size.to_string())
+            .header(header::CONTENT_DISPOSITION, "inline")
+            .body(Body::from_stream(stream))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    }
+}
+
+pub async fn poster_handler(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Response {
+    if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return (StatusCode::BAD_REQUEST, "Invalid media id").into_response();
+    }
+
+    let item = {
+        let lib = state.library.read().await;
+        lib.items.get(&id).cloned()
+    };
+    let Some(item) = item else {
+        return (StatusCode::NOT_FOUND, "Media not found").into_response();
+    };
+
+    // 1) Serve verified sidecar poster if available.
+    if let Some(poster_path) = item.poster_path {
+        if let Some(safe_poster) = canonical_within(&state.canonical_media_dir, &poster_path) {
+            if let Some(ext) = safe_poster
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase())
+            {
+                if let Ok(mime) = verify_magic_bytes(&safe_poster, &ext) {
+                    if let Ok(bytes) = tokio::fs::read(&safe_poster).await {
+                        return Response::builder()
+                            .status(StatusCode::OK)
+                            .header(header::CONTENT_TYPE, HeaderValue::from_static(mime))
+                            .header(header::CACHE_CONTROL, "private, max-age=3600")
+                            .body(Body::from(bytes))
+                            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+                    }
+                }
+            }
+        }
+    }
+
+    // 2) Otherwise generate a thumbnail with FFmpeg (if available).
+    if !state.ffmpeg_available {
+        return (StatusCode::NOT_FOUND, "No poster available").into_response();
+    }
+
+    let thumb_dir = state.config.data_dir.join("thumbs");
+    let thumb_path = thumb_dir.join(format!("{id}.jpg"));
+
+    if !thumb_path.exists() {
+        let Some(safe_media) = canonical_within(&state.canonical_media_dir, &item.path) else {
+            return (StatusCode::FORBIDDEN, "Invalid media path").into_response();
+        };
+        if verify_magic_bytes(&safe_media, &item.extension).is_err() {
+            return (StatusCode::FORBIDDEN, "Media failed verification").into_response();
+        }
+        let Ok(_permit) = state.thumb_sem.clone().acquire_owned().await else {
+            return (StatusCode::SERVICE_UNAVAILABLE, "Busy").into_response();
+        };
+        // Re-check after waiting for semaphore.
+        if !thumb_path.exists() {
+            let _ = tokio::fs::create_dir_all(&thumb_dir).await;
+            let tmp_path = thumb_dir.join(format!("{id}.tmp.jpg"));
+            let ok = run_ffmpeg_thumb(&safe_media, &tmp_path, "00:00:15").await
+                || run_ffmpeg_thumb(&safe_media, &tmp_path, "00:00:01").await;
+            if ok {
+                let _ = tokio::fs::rename(&tmp_path, &thumb_path).await;
+            } else {
+                let _ = tokio::fs::remove_file(&tmp_path).await;
+                return (StatusCode::NOT_FOUND, "Thumbnail generation failed").into_response();
+            }
+        }
+    }
+
+    if verify_magic_bytes(&thumb_path, "jpg").is_err() {
+        return (StatusCode::NOT_FOUND, "Invalid thumbnail").into_response();
+    }
+
+    match tokio::fs::read(&thumb_path).await {
+        Ok(bytes) => Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"))
+            .header(header::CACHE_CONTROL, "private, max-age=3600")
+            .body(Body::from(bytes))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+        Err(_) => (StatusCode::NOT_FOUND, "Thumbnail not found").into_response(),
+    }
+}
+
+async fn run_ffmpeg_thumb(media_path: &StdPath, out_path: &StdPath, seek: &str) -> bool {
+    let status = Command::new("ffmpeg")
+        .arg("-nostdin")
+        .arg("-hide_banner")
+        .arg("-loglevel")
+        .arg("error")
+        .arg("-y")
+        .arg("-protocol_whitelist")
+        .arg("file,pipe")
+        .arg("-ss")
+        .arg(seek)
+        .arg("-i")
+        .arg(media_path)
+        .arg("-frames:v")
+        .arg("1")
+        .arg("-vf")
+        .arg("scale=480:-1")
+        .arg("-q:v")
+        .arg("4")
+        .arg(out_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .status()
+        .await;
+
+    match status {
+        Ok(s) if s.success() => verify_magic_bytes(out_path, "jpg").is_ok(),
+        _ => false,
+    }
+}

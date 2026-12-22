@@ -1,0 +1,6 @@
+/target
+/media
+/.movieserver-data
+*.log
+.DS_Store
+Thumbs.db
