@@ -4,6 +4,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_PROFILES: usize = 10;
+const MAX_PROGRESS_ENTRIES: usize = 2000;
 const STATE_FILE: &str = "state.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -15,9 +16,11 @@ pub struct WatchProgress {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppPersistentState {
     pub profiles: Vec<String>,
     pub progress: HashMap<String, WatchProgress>,
+    pub blocked_tags: HashMap<String, Vec<String>>,
 }
 
 impl Default for AppPersistentState {
@@ -25,6 +28,7 @@ impl Default for AppPersistentState {
         Self {
             profiles: vec!["Ev".to_string()],
             progress: HashMap::new(),
+            blocked_tags: HashMap::new(),
         }
     }
 }
@@ -90,6 +94,37 @@ impl AppPersistentState {
         Ok(name)
     }
 
+    pub fn remove_profile(&mut self, raw_name: &str) -> Result<(), &'static str> {
+        if self.profiles.len() <= 1 {
+            return Err("Son profil silinemez");
+        }
+        let Some(pos) = self.profiles.iter().position(|p| p == raw_name) else {
+            return Err("Profil bulunamadi");
+        };
+        self.profiles.remove(pos);
+        self.blocked_tags.remove(raw_name);
+        let prefix = format!("{raw_name}::");
+        self.progress.retain(|k, _| !k.starts_with(&prefix));
+        Ok(())
+    }
+
+    pub fn set_blocked_tags(
+        &mut self,
+        profile: &str,
+        tags: Vec<String>,
+    ) -> Result<Vec<String>, &'static str> {
+        if !self.profiles.iter().any(|p| p == profile) {
+            return Err("Gecersiz profil");
+        }
+        let clean = crate::settings::sanitize_tags(&tags);
+        if clean.is_empty() {
+            self.blocked_tags.remove(profile);
+        } else {
+            self.blocked_tags.insert(profile.to_string(), clean.clone());
+        }
+        Ok(clean)
+    }
+
     pub fn update_progress(
         &mut self,
         profile: &str,
@@ -123,6 +158,18 @@ impl AppPersistentState {
         };
         self.progress
             .insert(progress_key(profile, media_id), entry.clone());
+        if self.progress.len() > MAX_PROGRESS_ENTRIES {
+            let mut keys: Vec<(String, u64)> = self
+                .progress
+                .iter()
+                .map(|(k, v)| (k.clone(), v.updated_at))
+                .collect();
+            keys.sort_by_key(|(_, ts)| *ts);
+            let remove_count = self.progress.len() - MAX_PROGRESS_ENTRIES;
+            for (k, _) in keys.into_iter().take(remove_count) {
+                self.progress.remove(&k);
+            }
+        }
         Ok(entry)
     }
 }

@@ -27,24 +27,24 @@ No installers, no databases, no external assets. Everything (logo, icons, web UI
 | Platform | Binary | Notes |
 |---|---|---|
 | **Windows (x64)** | [`movieserver-windows-x86_64.exe`](https://github.com/nedimdmir/movieserver/releases/latest) | Static CRT, zero CMD window, embedded icon, WebView2 desktop app |
-| **macOS (Apple Silicon)** | [`movieserver-macos-arm64`](https://github.com/nedimdmir/movieserver/releases/latest) | Native WKWebView desktop window (M1–M4) |
-| **macOS (Intel x64)** | [`movieserver-macos-x86_64`](https://github.com/nedimdmir/movieserver/releases/latest) | Native WKWebView desktop window |
-| **Linux (x64)** | [`movieserver-linux-x86_64`](https://github.com/nedimdmir/movieserver/releases/latest) | Native WebKitGTK desktop window (or build `--no-default-features` for headless) |
+| **macOS (Apple Silicon)** | [`movieserver-macos-arm64`](https://github.com/nedimdmir/movieserver/releases/latest) / `.app.zip` | Native WKWebView desktop window (M1–M4) |
+| **macOS (Intel x64)** | [`movieserver-macos-x86_64`](https://github.com/nedimdmir/movieserver/releases/latest) / `.app.zip` | Native WKWebView desktop window |
+| **Linux (x64)** | [`movieserver-linux-x86_64`](https://github.com/nedimdmir/movieserver/releases/latest) / `-desktop.tar.gz` | Native WebKitGTK desktop window (or build `--no-default-features` for headless) |
 
 Verify downloads against `SHA256SUMS.txt` on each release page.
 
 ## Key Features
 
-- **One-Click Native Desktop App:** Double-click and go — no terminal window or external browser opens on your host PC. Closing the window cleanly terminates the HTTP server, WebView, and every active `ffmpeg` child process.
+- **One-Click Native Desktop App:** Double-click and go — no terminal window or external browser opens on your host PC. Window title updates live with your custom branding, and closing cleanly terminates the HTTP server, WebView, and every active `ffmpeg` child process.
 - **First-Launch Language Selector:** Choose between **Turkish, English, German, French, and Spanish** on first launch in both the desktop app and every connected browser (saved per device).
-- **Netflix-Style & Smart TV UI:** Hero spotlight, Continue Watching, Movies/Series/Videos carousels, tag filtering, instant search, multi-profile watch progress, and full D-Pad / arrow-key remote navigation.
+- **Netflix-Style & Smart TV UI:** Hero spotlight, Continue Watching, Movies/Series/Videos carousels, tag filtering, instant search, multi-profile watch progress, parental tag rules, and full D-Pad / arrow-key remote navigation.
 - **Host-Only Admin Studio (`localhost` only):**
-  - **Connection & Folder Picker:** Big copyable LAN URL for TVs/phones plus a visual folder browser (no typing required).
+  - **Connection, QR & Multi-Folder Picker:** Big copyable LAN URL plus an **offline pure-Rust QR code** for phones/tablets, and multiple media folders (including removable USB drives) with automatic 5-second change detection.
   - **Metadata, Covers & Tags:** Edit title, year, category, series/season/episode, tags, description, and upload custom JPG/PNG/WebP posters.
   - **Custom Splash & Branding:** Personalize app name, tagline, accent/background colors, logo (also served as `/favicon.ico` to all browsers), splash image, duration, and **splash animation** (`cinema`, `zoom`, `pulse`, `slide`, `none`).
-  - **Security & USB Shield:** Detects dangerous files on untrusted USB drives (`autorun.inf`, `.exe`, `.bat`, `.ps1`, `.lnk`, `.scr`, etc.) purely by filename without opening them, checks Windows outbound LAN firewall status, and provides copy-pasteable isolation + USB AutoRun disable commands.
+  - **Security, PIN & USB Shield:** Manage household PIN protection & profile parental rules directly in the UI, detect dangerous USB files (`autorun.inf`, `.exe`, `.bat`, `.ps1`, `.lnk`, `.scr`, etc.) by filename without opening them, check Windows outbound LAN firewall status, and copy isolation + USB AutoRun disable commands.
 - **View-Only / Anti-Download Hardening:** LAN devices are strictly read-only. Direct navigation download attempts (`Sec-Fetch-Dest: document|iframe|object|embed`) return `403`, streams send `Cache-Control: no-store` and `Content-Disposition: inline`, `<video>` uses `controlsList="nodownload"` + `disablePictureInPicture`, right-click saving is blocked, and desktop WebView downloads are disabled.
-- **Fast LAN Streaming:** `256 KiB` HTTP Range (`206 Partial Content`) streaming, single-handle async magic-byte verification, zero-clone `Arc<Library>` API responses, and optional `ffmpeg` transmux/transcode for MKV/AVI/MOV/TS files.
+- **Fast LAN Streaming & MKV Tracks:** `256 KiB` HTTP Range (`206 Partial Content`) streaming, single-handle async magic-byte verification, zero-clone `Arc<Library>` API responses, plus optional `ffmpeg`/`ffprobe` transmux/transcode with **embedded audio & subtitle track selection** and a **transcode timeline seek bar**.
 - **Defense-in-Depth Security:** LAN-only IP allowlist (blocks public IPs by default), strict CSP with zero inline scripts/styles, XSS-sanitized `.srt`/`.vtt` subtitles (UTF-8 & Windows-1254), path traversal & symlink containment, magic-byte validation on every media/image file, optional household PIN, and zero outbound network calls.
 
 ## Quick Start

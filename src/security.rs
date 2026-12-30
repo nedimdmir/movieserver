@@ -3,11 +3,10 @@ use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
 use std::fs::File;
-use std::hash::{BuildHasher, Hasher};
 use std::io::Read;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -20,6 +19,14 @@ pub const SESSION_COOKIE_NAME: &str = "ms_session";
 pub const MAX_SUBTITLE_BYTES: u64 = 5 * 1024 * 1024;
 const GENERAL_LIMIT_PER_MIN: u32 = 300;
 const LOGIN_LIMIT_PER_MIN: u32 = 10;
+const TOKEN_TTL_SECS: u64 = 7 * 24 * 60 * 60;
+const SAFE_IMAGE_EXTS: &[&str] = &["jpg", "png", "webp"];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SaltedPinHash {
+    pub salt_hex: String,
+    pub hash_hex: String,
+}
 
 /// Returns true only for loopback addresses (`127.0.0.0/8`, `::1`, and IPv4-mapped `::ffff:127.x.x.x`).
 pub fn is_loopback_ip(ip: IpAddr) -> bool {
@@ -45,14 +52,12 @@ pub fn is_lan_ip(ip: IpAddr) -> bool {
                 return true;
             }
             let seg0 = v6.segments()[0];
-            // Unique Local Address fc00::/7 or Link-Local fe80::/10
             (seg0 & 0xfe00) == 0xfc00 || (seg0 & 0xffc0) == 0xfe80
         }
     }
 }
 
 /// Canonicalizes `candidate` and verifies it resides strictly inside `canonical_root`.
-/// Defeats `..` path traversal and symlinks pointing outside the media directory.
 pub fn canonical_within(canonical_root: &Path, candidate: &Path) -> Option<PathBuf> {
     let canon = std::fs::canonicalize(candidate).ok()?;
     if canon.starts_with(canonical_root) {
@@ -62,9 +67,32 @@ pub fn canonical_within(canonical_root: &Path, candidate: &Path) -> Option<PathB
     }
 }
 
+/// Verifies `candidate` resides strictly inside at least one of `canonical_roots`.
+pub fn canonical_within_any(canonical_roots: &[PathBuf], candidate: &Path) -> Option<PathBuf> {
+    let canon = std::fs::canonicalize(candidate).ok()?;
+    if canonical_roots.iter().any(|r| canon.starts_with(r)) {
+        Some(canon)
+    } else {
+        None
+    }
+}
+
+/// Looks up `{dir}/{stem}.{jpg|png|webp}` and returns `(path, verified_mime)` if valid.
+pub fn find_verified_image(dir: &Path, stem: &str) -> Option<(PathBuf, &'static str)> {
+    for ext in SAFE_IMAGE_EXTS {
+        let p = dir.join(format!("{stem}.{ext}"));
+        if p.is_file() {
+            if let Ok(mime) = verify_magic_bytes(&p, ext) {
+                return Some((p, mime));
+            }
+        }
+    }
+    None
+}
+
 fn has_dangerous_header(buf: &[u8]) -> bool {
     if buf.len() >= 2 && &buf[..2] == b"MZ" {
-        return true; // Windows PE executable
+        return true;
     }
     if buf.len() >= 4 {
         let sig = &buf[..4];
@@ -175,7 +203,6 @@ pub fn verify_magic_slice(head: &[u8], ext: &str) -> Result<&'static str, &'stat
 }
 
 /// Validates BOTH the file extension and its leading magic bytes.
-/// Returns the safe, hard-coded MIME type if valid.
 pub fn verify_magic_bytes(path: &Path, ext: &str) -> Result<&'static str, &'static str> {
     let mut file = File::open(path).map_err(|_| "cannot open file")?;
     let meta = file.metadata().map_err(|_| "cannot stat file")?;
@@ -189,7 +216,7 @@ pub fn verify_magic_bytes(path: &Path, ext: &str) -> Result<&'static str, &'stat
 }
 
 /// Returns true if the request is a direct top-level browser navigation / embed
-/// rather than playback inside the `<video>` element (helps block direct downloads).
+/// rather than playback inside the `<video>` element.
 pub fn is_direct_navigation_download(headers: &axum::http::HeaderMap) -> bool {
     let Some(dest) = headers
         .get("sec-fetch-dest")
@@ -204,7 +231,6 @@ pub fn is_direct_navigation_download(headers: &axum::http::HeaderMap) -> bool {
 }
 
 /// Detects a safe uploaded image format strictly by magic bytes (JPEG, PNG, WebP).
-/// Explicitly rejects SVG, HTML, executables, archives, and empty payloads.
 pub fn detect_image_magic(bytes: &[u8]) -> Result<(&'static str, &'static str), &'static str> {
     if bytes.is_empty() {
         return Err("empty image");
@@ -229,7 +255,7 @@ fn is_iso_bmff_box(tag: &[u8]) -> bool {
     matches!(tag, b"ftyp" | b"moov" | b"mdat" | b"wide" | b"free")
 }
 
-/// Validates a subtitle file before parsing: bounded size, regular file, not a binary/executable.
+/// Validates a subtitle file before parsing: bounded size, regular file, not binary/executable.
 pub fn verify_subtitle_file(path: &Path) -> Result<(), &'static str> {
     let mut file = File::open(path).map_err(|_| "cannot open subtitle")?;
     let meta = file.metadata().map_err(|_| "cannot stat subtitle")?;
@@ -292,65 +318,86 @@ pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-fn runtime_entropy_bytes() -> [u8; 32] {
-    let mut hasher = Sha256::new();
-    for i in 0..4u64 {
-        let state = RandomState::new();
-        let mut h = state.build_hasher();
-        h.write_u64(i);
-        hasher.update(h.finish().to_le_bytes());
+fn csprng_bytes<const N: usize>() -> [u8; N] {
+    let mut out = [0u8; N];
+    if getrandom::getrandom(&mut out).is_err() {
+        panic!("OS CSPRNG unavailable");
     }
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    hasher.update(now.as_nanos().to_le_bytes());
-    hasher.update(std::process::id().to_le_bytes());
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&hasher.finalize());
     out
+}
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn compute_salted_hash(salt_hex: &str, pin: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(salt_hex.as_bytes());
+    hasher.update(b":ms-pin:");
+    hasher.update(pin.as_bytes());
+    hex_encode(&hasher.finalize())
+}
+
+pub fn hash_pin_with_salt(pin: &str) -> SaltedPinHash {
+    let salt = csprng_bytes::<16>();
+    let salt_hex = hex_encode(&salt);
+    let hash_hex = compute_salted_hash(&salt_hex, pin);
+    SaltedPinHash { salt_hex, hash_hex }
+}
+
+pub fn verify_salted_pin(stored: &SaltedPinHash, candidate: &str) -> bool {
+    let digest = compute_salted_hash(&stored.salt_hex, candidate);
+    ct_eq(digest.as_bytes(), stored.hash_hex.as_bytes())
 }
 
 pub struct SessionAuth {
     secret: [u8; 32],
-    pin_hash: [u8; 32],
+    pin_salted: SaltedPinHash,
 }
 
 impl SessionAuth {
     pub fn new(pin: &str) -> Self {
-        let secret = runtime_entropy_bytes();
-        let mut hasher = Sha256::new();
-        hasher.update(secret);
-        hasher.update(b":pin:");
-        hasher.update(pin.as_bytes());
-        let mut pin_hash = [0u8; 32];
-        pin_hash.copy_from_slice(&hasher.finalize());
-        Self { secret, pin_hash }
+        Self::from_salted(hash_pin_with_salt(pin))
+    }
+
+    pub fn from_salted(pin_salted: SaltedPinHash) -> Self {
+        Self {
+            secret: csprng_bytes::<32>(),
+            pin_salted,
+        }
     }
 
     pub fn verify_pin(&self, candidate: &str) -> bool {
-        let mut hasher = Sha256::new();
-        hasher.update(self.secret);
-        hasher.update(b":pin:");
-        hasher.update(candidate.as_bytes());
-        let digest = hasher.finalize();
-        ct_eq(&digest, &self.pin_hash)
+        verify_salted_pin(&self.pin_salted, candidate)
     }
 
     pub fn create_token(&self) -> String {
-        let nonce_bytes = runtime_entropy_bytes();
-        let nonce = hex_encode(&nonce_bytes[..16]);
-        let sig = self.sign(&nonce);
-        format!("{nonce}.{sig}")
+        let nonce = hex_encode(&csprng_bytes::<16>());
+        let exp = now_unix_secs().saturating_add(TOKEN_TTL_SECS);
+        let sig = self.sign(&nonce, exp);
+        format!("{nonce}.{exp}.{sig}")
     }
 
     pub fn verify_token(&self, token: &str) -> bool {
-        let Some((nonce, sig)) = token.split_once('.') else {
+        let mut parts = token.split('.');
+        let (Some(nonce), Some(exp_str), Some(sig), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
             return false;
         };
         if nonce.len() != 32 || sig.len() != 64 {
             return false;
         }
-        let expected = self.sign(nonce);
+        let Ok(exp) = exp_str.parse::<u64>() else {
+            return false;
+        };
+        if now_unix_secs() > exp {
+            return false;
+        }
+        let expected = self.sign(nonce, exp);
         ct_eq(sig.as_bytes(), expected.as_bytes())
     }
 
@@ -369,11 +416,13 @@ impl SessionAuth {
         false
     }
 
-    fn sign(&self, nonce: &str) -> String {
+    fn sign(&self, nonce: &str, exp: u64) -> String {
         let mut hasher = Sha256::new();
         hasher.update(self.secret);
         hasher.update(b":tok:");
         hasher.update(nonce.as_bytes());
+        hasher.update(b":");
+        hasher.update(exp.to_string().as_bytes());
         hex_encode(&hasher.finalize())
     }
 }
@@ -389,7 +438,8 @@ impl WindowMap {
         let window = Duration::from_secs(60);
 
         if self.entries.len() > 1024 {
-            self.entries.retain(|_, (start, _)| now.duration_since(*start) < window);
+            self.entries
+                .retain(|_, (start, _)| now.duration_since(*start) < window);
         }
 
         let entry = self.entries.entry(ip).or_insert((now, 0));
@@ -504,8 +554,8 @@ pub async fn security_middleware(
 
     let path = req.uri().path().to_string();
 
-    // Admin endpoints are strictly host/loopback-only ALWAYS (even with --allow-non-lan).
-    if path.starts_with("/api/admin/") && !is_loopback_ip(ip) {
+    // Admin endpoints and /api/rescan are strictly host/loopback-only ALWAYS.
+    if (path.starts_with("/api/admin/") || path == "/api/rescan") && !is_loopback_ip(ip) {
         let mut resp = (StatusCode::FORBIDDEN, "Admin access is host-only").into_response();
         attach_security_headers(&mut resp);
         return resp;
@@ -522,15 +572,22 @@ pub async fn security_middleware(
         return resp;
     }
 
-    // Acquire connection semaphore permit for concurrency cap.
-    let Ok(_conn_permit) = state.conn_sem.clone().try_acquire_owned() else {
-        let mut resp = (StatusCode::SERVICE_UNAVAILABLE, "Server busy").into_response();
-        attach_security_headers(&mut resp);
-        return resp;
+    // Stream/transcode handlers acquire and hold their own conn_sem permit for the full body lifetime.
+    let is_long_stream = path.starts_with("/api/stream/") || path.starts_with("/api/transcode/");
+    let _conn_permit = if is_long_stream {
+        None
+    } else {
+        let Ok(p) = state.conn_sem.clone().try_acquire_owned() else {
+            let mut resp = (StatusCode::SERVICE_UNAVAILABLE, "Server busy").into_response();
+            attach_security_headers(&mut resp);
+            return resp;
+        };
+        Some(p)
     };
 
-    // Enforce PIN session cookie on /api/* except auth bootstrap and public branding (splash/theme).
-    if let Some(auth) = &state.auth {
+    // Enforce PIN session cookie on /api/* except auth bootstrap and public branding.
+    let auth_opt = state.auth.read().await.clone();
+    if let Some(auth) = auth_opt {
         if path.starts_with("/api/")
             && path != "/api/auth/status"
             && path != "/api/auth/login"

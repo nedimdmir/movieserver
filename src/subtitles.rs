@@ -1,4 +1,4 @@
-use encoding_rs::WINDOWS_1254;
+use encoding_rs::{UTF_16BE, UTF_16LE, WINDOWS_1254};
 use std::path::Path;
 
 use crate::security::verify_subtitle_file;
@@ -14,6 +14,14 @@ pub fn load_sanitized_vtt(path: &Path) -> Result<String, String> {
 }
 
 fn decode_subtitle_bytes(bytes: &[u8]) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        let (decoded, _, _) = UTF_16LE.decode(rest);
+        return decoded.into_owned();
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        let (decoded, _, _) = UTF_16BE.decode(rest);
+        return decoded.into_owned();
+    }
     let slice = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     if let Ok(utf8) = std::str::from_utf8(slice) {
         return utf8.to_string();
@@ -36,7 +44,7 @@ pub fn convert_and_sanitize_to_vtt(raw: &str) -> String {
     let mut out = String::from("WEBVTT\n\n");
     let mut in_style_or_script = false;
 
-    for line in lines {
+    while let Some(line) = lines.next() {
         let trimmed = line.trim();
 
         // Skip dangerous script/style blocks completely (even multiline).
@@ -64,8 +72,14 @@ pub fn convert_and_sanitize_to_vtt(raw: &str) -> String {
             continue;
         }
 
-        // Pure numeric SRT cue indices are harmless to keep or drop; dropping keeps VTT tidy.
-        if !trimmed.is_empty() && trimmed.chars().all(|c| c.is_ascii_digit()) {
+        // Drop numeric SRT cue index ONLY when immediately followed by a timestamp line.
+        if !trimmed.is_empty()
+            && trimmed.chars().all(|c| c.is_ascii_digit())
+            && lines
+                .peek()
+                .map(|next| next.contains("-->"))
+                .unwrap_or(false)
+        {
             continue;
         }
 

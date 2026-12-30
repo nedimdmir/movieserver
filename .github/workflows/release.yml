@@ -46,12 +46,29 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build Linux release binary
         run: cargo build --release --target x86_64-unknown-linux-gnu
-      - name: Stage artifact
-        run: cp target/x86_64-unknown-linux-gnu/release/movieserver movieserver-linux-x86_64
+      - name: Stage Linux binary & desktop bundle
+        run: |
+          cp target/x86_64-unknown-linux-gnu/release/movieserver movieserver-linux-x86_64
+          mkdir -p bundle-linux
+          cp movieserver-linux-x86_64 bundle-linux/movieserver
+          cp assets/logo.png bundle-linux/logo.png
+          cat > bundle-linux/movieserver.desktop <<'EOF'
+          [Desktop Entry]
+          Name=MovieServer
+          Comment=Self-hosted Netflix-style home media server
+          Exec=./movieserver
+          Icon=logo
+          Terminal=false
+          Type=Application
+          Categories=AudioVideo;Video;
+          EOF
+          tar -czf movieserver-linux-x86_64-desktop.tar.gz -C bundle-linux .
       - uses: actions/upload-artifact@v4
         with:
-          name: movieserver-linux-x86_64
-          path: movieserver-linux-x86_64
+          name: movieserver-linux
+          path: |
+            movieserver-linux-x86_64
+            movieserver-linux-x86_64-desktop.tar.gz
 
   # Single macOS VM builds both Apple Silicon and Intel binaries to avoid runner queue stalls.
   build-macos:
@@ -62,18 +79,55 @@ jobs:
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
-      - name: Build macOS ARM64 & x86_64 release binaries
+      - name: Build macOS ARM64 & x86_64 release binaries and .app bundles
         run: |
+          mkdir -p AppIcon.iconset
+          for sz in 16 32 64 128 256; do
+            sips -z $sz $sz assets/logo.png --out "AppIcon.iconset/icon_${sz}x${sz}.png" >/dev/null
+          done
+          cp AppIcon.iconset/icon_32x32.png AppIcon.iconset/icon_16x16@2x.png
+          cp AppIcon.iconset/icon_64x64.png AppIcon.iconset/icon_32x32@2x.png
+          cp AppIcon.iconset/icon_256x256.png AppIcon.iconset/icon_128x128@2x.png
+          iconutil -c icns AppIcon.iconset -o AppIcon.icns
+
+          make_app() {
+            local bin="$1" arch="$2"
+            local app="MovieServer-${arch}.app"
+            rm -rf "$app"
+            mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+            cp "$bin" "$app/Contents/MacOS/movieserver"
+            chmod +x "$app/Contents/MacOS/movieserver"
+            cp AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+            cat > "$app/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleName</key><string>MovieServer</string>
+            <key>CFBundleExecutable</key><string>movieserver</string>
+            <key>CFBundleIdentifier</key><string>io.github.nedimdmir.movieserver</string>
+            <key>CFBundleIconFile</key><string>AppIcon</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${GITHUB_REF_NAME#v}</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          EOF
+            ditto -c -k --sequesterRsrc --keepParent "$app" "MovieServer-macos-${arch}.app.zip"
+          }
+
           cargo build --release --target aarch64-apple-darwin
           cp target/aarch64-apple-darwin/release/movieserver movieserver-macos-arm64
+          make_app movieserver-macos-arm64 arm64
           cargo build --release --target x86_64-apple-darwin
           cp target/x86_64-apple-darwin/release/movieserver movieserver-macos-x86_64
+          make_app movieserver-macos-x86_64 x86_64
       - uses: actions/upload-artifact@v4
         with:
           name: movieserver-macos
           path: |
             movieserver-macos-arm64
             movieserver-macos-x86_64
+            MovieServer-macos-arm64.app.zip
+            MovieServer-macos-x86_64.app.zip
 
   publish:
     needs: [build-windows, build-linux, build-macos]
@@ -86,7 +140,7 @@ jobs:
       - name: Generate SHA256SUMS.txt
         run: |
           cd dist
-          sha256sum movieserver-* > SHA256SUMS.txt
+          sha256sum movieserver-* MovieServer-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/')

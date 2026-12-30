@@ -10,11 +10,12 @@ use std::sync::Arc;
 use crate::config::firewall_rules_text;
 use crate::library::Category;
 use crate::rescan_now;
-use crate::security::detect_image_magic;
+use crate::security::{detect_image_magic, hash_pin_with_salt, SessionAuth};
 use crate::settings::{sanitize_branding_update, sanitize_tags, MediaOverride};
 use crate::AppState;
 
 const IMAGE_EXTS: &[&str] = &["jpg", "png", "webp"];
+const MAX_MEDIA_DIRS: usize = 8;
 
 fn is_valid_hex_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -38,11 +39,27 @@ fn write_atomic_bytes(target: &StdPath, bytes: &[u8]) -> Result<(), String> {
 }
 
 pub async fn get_admin_settings_handler(State(state): State<Arc<AppState>>) -> Response {
-    let media_dir = state.canonical_media_dir.read().await.clone();
+    let media_dirs: Vec<String> = state
+        .canonical_media_dirs
+        .read()
+        .await
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+    let primary = media_dirs.first().cloned().unwrap_or_default();
     let settings = state.settings.read().await.clone();
+    let pin_enabled = state.auth.read().await.is_some();
+    let persistent = state.persistent.read().await;
     Json(serde_json::json!({
-        "media_dir": media_dir.to_string_lossy(),
-        "settings": settings
+        "media_dir": primary,
+        "media_dirs": media_dirs,
+        "pin_enabled": pin_enabled,
+        "profiles": persistent.profiles,
+        "blocked_tags": persistent.blocked_tags,
+        "settings": {
+            "branding": settings.branding,
+            "overrides": settings.overrides
+        }
     }))
     .into_response()
 }
@@ -186,7 +203,28 @@ pub async fn set_media_dir_handler(
     State(state): State<Arc<AppState>>,
     Json(req): Json<SetMediaDirReq>,
 ) -> Response {
-    let trimmed = req.path.trim();
+    update_media_dirs_inner(state, "set", &req.path).await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MediaDirsReq {
+    pub action: String,
+    pub path: String,
+}
+
+pub async fn media_dirs_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<MediaDirsReq>,
+) -> Response {
+    update_media_dirs_inner(state, req.action.trim(), &req.path).await
+}
+
+async fn update_media_dirs_inner(
+    state: Arc<AppState>,
+    action: &str,
+    raw_path: &str,
+) -> Response {
+    let trimmed = raw_path.trim();
     if trimmed.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
@@ -194,20 +232,55 @@ pub async fn set_media_dir_handler(
         )
             .into_response();
     }
-    let target = PathBuf::from(trimmed);
-    if !target.exists() {
-        if let Err(e) = std::fs::create_dir_all(&target) {
+
+    if action == "remove" {
+        let mut dirs = state.canonical_media_dirs.write().await;
+        if dirs.len() <= 1 {
             return (
                 StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Klasor olusturulamadi: {e}") })),
+                Json(serde_json::json!({ "error": "En az bir medya klasoru kalmalidir" })),
             )
                 .into_response();
         }
+        let target = PathBuf::from(trimmed);
+        let target_canon = std::fs::canonicalize(&target).unwrap_or(target);
+        dirs.retain(|d| d != &target_canon && d.to_string_lossy() != trimmed);
+        let saved_dirs = dirs.clone();
+        drop(dirs);
+
+        let mut settings = state.settings.write().await;
+        settings.media_dirs = saved_dirs.clone();
+        settings.media_dir = saved_dirs.first().cloned();
+        if let Err(e) = settings.save(&state.config.data_dir) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+        drop(settings);
+
+        let (count, rejected) = rescan_now(&state).await;
+        let out_dirs: Vec<String> = saved_dirs
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect();
+        return Json(serde_json::json!({
+            "ok": true,
+            "media_dir": out_dirs.first().cloned().unwrap_or_default(),
+            "media_dirs": out_dirs,
+            "media_count": count,
+            "rejected_count": rejected
+        }))
+        .into_response();
     }
-    if !target.is_dir() {
+
+    // Do NOT silently create missing typo directories!
+    let target = PathBuf::from(trimmed);
+    if !target.exists() || !target.is_dir() {
         return (
             StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": "Belirtilen yol bir klasor degil" })),
+            Json(serde_json::json!({ "error": "Klasor bulunamadi (lutfen gecerli bir klasor secin)" })),
         )
             .into_response();
     }
@@ -219,10 +292,32 @@ pub async fn set_media_dir_handler(
             .into_response();
     };
 
-    *state.canonical_media_dir.write().await = canon.clone();
+    let saved_dirs = {
+        let mut dirs = state.canonical_media_dirs.write().await;
+        match action {
+            "add" => {
+                if !dirs.contains(&canon) {
+                    if dirs.len() >= MAX_MEDIA_DIRS {
+                        return (
+                            StatusCode::BAD_REQUEST,
+                            Json(serde_json::json!({ "error": "En fazla 8 medya klasoru eklenebilir" })),
+                        )
+                            .into_response();
+                    }
+                    dirs.push(canon.clone());
+                }
+            }
+            _ => {
+                *dirs = vec![canon.clone()];
+            }
+        }
+        dirs.clone()
+    };
+
     {
         let mut settings = state.settings.write().await;
-        settings.media_dir = Some(canon.clone());
+        settings.media_dirs = saved_dirs.clone();
+        settings.media_dir = saved_dirs.first().cloned();
         if let Err(e) = settings.save(&state.config.data_dir) {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -233,9 +328,14 @@ pub async fn set_media_dir_handler(
     }
 
     let (count, rejected) = rescan_now(&state).await;
+    let out_dirs: Vec<String> = saved_dirs
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
     Json(serde_json::json!({
         "ok": true,
-        "media_dir": canon.to_string_lossy(),
+        "media_dir": out_dirs.first().cloned().unwrap_or_default(),
+        "media_dirs": out_dirs,
         "media_count": count,
         "rejected_count": rejected
     }))
@@ -284,6 +384,10 @@ pub async fn update_branding_handler(
             Json(serde_json::json!({ "error": e })),
         )
             .into_response();
+    }
+    drop(settings);
+    if let Some(cb) = state.on_title_change.read().await.clone() {
+        cb(updated.app_name.clone());
     }
     Json(serde_json::json!({ "ok": true, "branding": updated })).into_response()
 }
@@ -585,4 +689,120 @@ pub async fn security_status_handler(State(state): State<Arc<AppState>>) -> Resp
         "firewall_rules": firewall_rules
     }))
     .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdatePinReq {
+    pub pin: Option<String>,
+}
+
+pub async fn update_pin_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<UpdatePinReq>,
+) -> Response {
+    let pin_clean = req.pin.unwrap_or_default().trim().to_string();
+    if pin_clean.is_empty() {
+        {
+            let mut settings = state.settings.write().await;
+            settings.pin_auth = None;
+            if let Err(e) = settings.save(&state.config.data_dir) {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "error": e })),
+                )
+                    .into_response();
+            }
+        }
+        *state.auth.write().await = None;
+        return Json(serde_json::json!({ "ok": true, "pin_enabled": false })).into_response();
+    }
+
+    if pin_clean.len() < 4 || pin_clean.len() > 32 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "PIN 4-32 karakter olmalidir" })),
+        )
+            .into_response();
+    }
+
+    let salted = hash_pin_with_salt(&pin_clean);
+    {
+        let mut settings = state.settings.write().await;
+        settings.pin_auth = Some(salted.clone());
+        if let Err(e) = settings.save(&state.config.data_dir) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+    *state.auth.write().await = Some(Arc::new(SessionAuth::from_salted(salted)));
+    Json(serde_json::json!({ "ok": true, "pin_enabled": true })).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProfileRulesReq {
+    pub profile: String,
+    #[serde(default)]
+    pub blocked_tags: Vec<String>,
+}
+
+pub async fn update_profile_rules_handler(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ProfileRulesReq>,
+) -> Response {
+    let mut persistent = state.persistent.write().await;
+    match persistent.set_blocked_tags(&req.profile, req.blocked_tags) {
+        Ok(clean) => {
+            if let Err(e) = persistent.save(&state.config.data_dir) {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "error": e })),
+                )
+                    .into_response();
+            }
+            Json(serde_json::json!({
+                "ok": true,
+                "profile": req.profile,
+                "blocked_tags": clean,
+                "all_blocked_tags": persistent.blocked_tags
+            }))
+            .into_response()
+        }
+        Err(msg) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": msg })),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn delete_profile_handler(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> Response {
+    let mut persistent = state.persistent.write().await;
+    match persistent.remove_profile(&name) {
+        Ok(()) => {
+            if let Err(e) = persistent.save(&state.config.data_dir) {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "error": e })),
+                )
+                    .into_response();
+            }
+            Json(serde_json::json!({
+                "ok": true,
+                "profiles": persistent.profiles,
+                "blocked_tags": persistent.blocked_tags
+            }))
+            .into_response()
+        }
+        Err(msg) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": msg })),
+        )
+            .into_response(),
+    }
 }

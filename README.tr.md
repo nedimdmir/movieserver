@@ -14,21 +14,21 @@ MovieServer; film, dizi ve videolarınızı ev ağınızda (Wi-Fi/LAN) **Smart T
 | Platform | Dosya |
 |---|---|
 | Windows (x64, statik CRT, CMD açmaz) | [`movieserver-windows-x86_64.exe`](https://github.com/nedimdmir/movieserver/releases/latest) |
-| macOS Apple Silicon (M1–M4) | [`movieserver-macos-arm64`](https://github.com/nedimdmir/movieserver/releases/latest) |
-| macOS Intel (x64) | [`movieserver-macos-x86_64`](https://github.com/nedimdmir/movieserver/releases/latest) |
-| Linux (x64, GTK/WebKitGTK) | [`movieserver-linux-x86_64`](https://github.com/nedimdmir/movieserver/releases/latest) |
+| macOS Apple Silicon (M1–M4) | [`movieserver-macos-arm64`](https://github.com/nedimdmir/movieserver/releases/latest) / `.app.zip` |
+| macOS Intel (x64) | [`movieserver-macos-x86_64`](https://github.com/nedimdmir/movieserver/releases/latest) / `.app.zip` |
+| Linux (x64, GTK/WebKitGTK) | [`movieserver-linux-x86_64`](https://github.com/nedimdmir/movieserver/releases/latest) / `-desktop.tar.gz` |
 
 ## Öne Çıkan Özellikler
 
-- **Tek Tıkla Gerçek Masaüstü Uygulaması:** Çift tıkladığınızda **CMD penceresi ve harici tarayıcı açılmaz**; gömülü logolu kendi uygulama penceresi açılır. Pencereyi kapattığınızda sunucu ve tüm `ffmpeg` alt süreçleri tamamen kapanır.
+- **Tek Tıkla Gerçek Masaüstü Uygulaması:** Çift tıkladığınızda **CMD penceresi ve harici tarayıcı açılmaz**; gömülü logolu kendi uygulama penceresi açılır. Pencere başlığı markanızla canlı güncellenir ve pencereyi kapattığınızda sunucu ile tüm `ffmpeg` alt süreçleri tamamen kapanır.
 - **İlk Açılışta Dil Seçici (TR / EN / DE / FR / ES):** Hem masaüstü uygulamada hem de bağlanan her cihazın tarayıcısında ilk açılışta dil seçimi çıkar ve tercih cihaz bazında kaydedilir.
 - **Yönetim Stüdyosu (Yalnızca Ana Bilgisayarda):**
-  - **Bağlantı & Klasör:** Yerel IP adresini tek tıkla kopyalayın, görsel klasör seçici ile film klasörünüzü belirleyin.
+  - **Bağlantı, QR Kod & Çoklu Klasör:** Yerel IP adresini tek tıkla kopyalayın, **çevrimdışı QR kod** ile telefondan okutun ve USB dahil birden fazla medya klasörü ekleyin (5 saniyede bir otomatik değişiklik algılama).
   - **Medya, Kapak & Etiket:** Başlık, yıl, kategori, dizi adı/sezon/bölüm, etiketler, açıklama ve özel kapak görseli (JPG/PNG/WebP) yükleyin.
   - **Splash & Görünüm:** Uygulama adı, alt başlık, renkler, özel logo (tarayıcı sekme ikonu dahil), splash görseli, süre ve **Splash Animasyonu** (`Sinema Yükselişi`, `Netflix Yakınlaştırma`, `Nabız`, `Yandan Kayma`, `Animasyonsuz`).
-  - **Güvenlik & USB Kalkanı:** `autorun.inf`, `.exe`, `.bat`, `.ps1`, `.lnk` vb. şüpheli USB dosyalarını açmadan engeller; tek yönlü firewall ve USB AutoRun kapatma komutlarını sunar.
+  - **Güvenlik, PIN, Ebeveyn Kontrolü & USB Kalkanı:** Arayüzden PIN kodu belirleyip kapatın, profiller için etiket bazlı ebeveyn filtresi uygulayın; `autorun.inf`, `.exe`, `.bat`, `.ps1`, `.lnk` vb. şüpheli USB dosyalarını açmadan engelleyin.
 - **Sadece Görüntüleme (İndirme Engelli):** Diğer ev cihazları salt-okunur izler. Doğrudan tarayıcı indirme denemeleri (`Sec-Fetch-Dest: document`), `Cache-Control` önbellekleme, sağ tıkla kaydetme ve WebView indirmeleri engellenir.
-- **Yüksek Performans & Smart TV Uyumu:** `256 KiB` HTTP Range (`206 Partial Content`) akışı, sıfır kopyalamalı `Arc<Library>` API yanıtları, ok tuşları (D-Pad) odak navigasyonu, opsiyonel FFmpeg transmux/transcode ve Türkçe (UTF-8 / Windows-1254) temizlenmiş altyazı desteği.
+- **Yüksek Performans, MKV Ses/Altyazı & Smart TV Uyumu:** `256 KiB` HTTP Range (`206 Partial Content`) akışı, sıfır kopyalamalı `Arc<Library>` API yanıtları, ok tuşları (D-Pad) odak navigasyonu, opsiyonel FFmpeg/FFprobe ile **gömülü ses/altyazı seçimi** + **dönüştürmede sarma çubuğu** ve Türkçe (UTF-8 / UTF-16 / Windows-1254) temizlenmiş altyazı desteği.
 
 ## Hızlı Başlangıç
 

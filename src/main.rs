@@ -1,12 +1,13 @@
 #![cfg_attr(all(target_os = "windows", feature = "desktop"), windows_subsystem = "windows")]
 
 use movieserver::config::{firewall_rules_text, help_text, parse_args_from, CliAction};
+use movieserver::library::compute_dirs_fingerprint;
 use movieserver::security::compute_self_sha256;
 use movieserver::{build_app, format_lan_url, init_app_state, rescan_now};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(all(target_os = "windows", feature = "desktop"))]
 fn attach_parent_console() {
@@ -120,7 +121,6 @@ fn main() {
         CliAction::Run(c) => c,
     };
 
-    // Single-click friendly defaults: place media & data next to the executable when writable.
     if let Some(exe_dir) = resolve_exe_dir() {
         if is_dir_writable(&exe_dir) {
             if !cfg.data_dir_explicit {
@@ -133,11 +133,8 @@ fn main() {
     }
 
     let in_docker = Path::new("/.dockerenv").exists();
-    let use_desktop = cfg!(feature = "desktop")
-        && !cfg.headless
-        && !cfg.no_open
-        && std::env::var("CI").is_err()
-        && !in_docker;
+    let use_desktop =
+        cfg!(feature = "desktop") && !cfg.headless && std::env::var("CI").is_err() && !in_docker;
 
     if !use_desktop {
         attach_parent_console();
@@ -185,28 +182,47 @@ fn main() {
             let app_name = state.settings.read().await.branding.app_name.clone();
             let data_dir = state.config.data_dir.clone();
 
-            // Periodic background library rescan.
-            let rescan_state = state.clone();
-            let rescan_secs = cfg.rescan_interval_secs;
+            // Fast directory fingerprint watcher (detects added files / USB drives within 5s) + periodic fallback.
+            let watch_state = state.clone();
+            let fallback_interval = Duration::from_secs(cfg.rescan_interval_secs);
+            let initial_roots = watch_state.canonical_media_dirs.read().await.clone();
             tokio::spawn(async move {
-                let mut interval = tokio::time::interval(Duration::from_secs(rescan_secs));
-                interval.tick().await;
+                let mut last_fp =
+                    tokio::task::spawn_blocking(move || compute_dirs_fingerprint(&initial_roots))
+                        .await
+                        .unwrap_or(0);
+                let mut last_full = Instant::now();
+                let mut tick = tokio::time::interval(Duration::from_secs(5));
+                tick.tick().await;
                 loop {
-                    interval.tick().await;
-                    let _ = rescan_now(&rescan_state).await;
+                    tick.tick().await;
+                    let roots = watch_state.canonical_media_dirs.read().await.clone();
+                    let fp = tokio::task::spawn_blocking(move || compute_dirs_fingerprint(&roots))
+                        .await
+                        .unwrap_or(last_fp);
+                    if fp != last_fp || last_full.elapsed() >= fallback_interval {
+                        last_fp = fp;
+                        last_full = Instant::now();
+                        let _ = rescan_now(&watch_state).await;
+                    }
                 }
             });
 
             if !use_desktop {
                 let lib = state.library.read().await;
-                let media_dir_display =
-                    state.canonical_media_dir.read().await.display().to_string();
+                let dirs: Vec<String> = state
+                    .canonical_media_dirs
+                    .read()
+                    .await
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect();
                 println!("============================================================");
                 println!("  MovieServer v{} hazir!", env!("CARGO_PKG_VERSION"));
                 println!("============================================================");
                 println!("  Ev Agi (TV/Tel/PC): {lan_url}");
                 println!("  Yonetim Studyosu  : http://127.0.0.1:{actual_port}");
-                println!("  Medya Klasoru     : {media_dir_display}");
+                println!("  Medya Klasorleri  : {}", dirs.join(", "));
                 println!(
                     "  Icerik            : {} film, {} dizi, {} video ({} reddedildi)",
                     lib.movies.len(),
@@ -277,21 +293,37 @@ fn main() {
 }
 
 #[cfg(feature = "desktop")]
+#[derive(Debug)]
+enum UserEvent {
+    SetTitle(String),
+}
+
+#[cfg(feature = "desktop")]
 fn run_desktop_window(
     ready: ServerReady,
     shutdown_tx: tokio::sync::oneshot::Sender<()>,
     done_rx: mpsc::Receiver<()>,
 ) -> Result<(), String> {
+    use std::sync::Arc;
     use tao::dpi::LogicalSize;
     use tao::event::{Event, WindowEvent};
-    use tao::event_loop::{ControlFlow, EventLoop};
+    use tao::event_loop::{ControlFlow, EventLoopBuilder};
     use tao::window::{Icon, WindowBuilder};
     use wry::{WebContext, WebViewBuilder};
 
     const ICON_RGBA: &[u8] = include_bytes!("../assets/icon_64.rgba");
     let icon = Icon::from_rgba(ICON_RGBA.to_vec(), 64, 64).ok();
 
-    let event_loop = EventLoop::new();
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    // Wire live window title updates when user renames the app in Admin Studio.
+    if let Ok(mut slot) = ready.state.on_title_change.try_write() {
+        *slot = Some(Arc::new(move |title: String| {
+            let _ = proxy.send_event(UserEvent::SetTitle(title));
+        }));
+    }
+
     let window = WindowBuilder::new()
         .with_title(&ready.app_name)
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
@@ -333,19 +365,18 @@ fn run_desktop_window(
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
+            Event::UserEvent(UserEvent::SetTitle(title)) => {
+                window.set_title(&title);
+            }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                // 1) Release WebView2 child processes immediately.
                 let _ = webview.take();
-                // 2) Terminate any active FFmpeg transcode/thumbnail processes.
                 state.kill_all_children();
-                // 3) Signal HTTP server to stop and release the LAN port.
                 if let Some(tx) = shutdown_tx.take() {
                     let _ = tx.send(());
                 }
-                // 4) Wait briefly for graceful HTTP shutdown before exiting.
                 if let Some(rx) = done_rx.take() {
                     let _ = rx.recv_timeout(Duration::from_millis(300));
                 }

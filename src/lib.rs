@@ -1,6 +1,7 @@
 pub mod admin;
 pub mod config;
 pub mod library;
+pub mod qr;
 pub mod security;
 pub mod settings;
 pub mod state;
@@ -15,6 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -22,41 +24,52 @@ use tokio::sync::{RwLock, Semaphore};
 
 use crate::admin::{
     browse_dirs_handler, delete_branding_image_handler, delete_media_poster_handler,
-    get_admin_settings_handler, security_status_handler, set_media_dir_handler,
-    update_branding_handler, update_media_metadata_handler, upload_branding_image_handler,
-    upload_media_poster_handler,
+    delete_profile_handler, get_admin_settings_handler, media_dirs_handler,
+    security_status_handler, set_media_dir_handler, update_branding_handler,
+    update_media_metadata_handler, update_pin_handler, update_profile_rules_handler,
+    upload_branding_image_handler, upload_media_poster_handler,
 };
 use crate::config::Config;
 use crate::library::{scan_library, Library};
+use crate::qr::render_qr_svg;
 use crate::security::{
-    canonical_within, compute_self_sha256, is_loopback_ip, security_middleware, verify_magic_bytes,
-    RateLimiter, SessionAuth, SESSION_COOKIE_NAME,
+    canonical_within_any, compute_self_sha256, find_verified_image, is_loopback_ip,
+    security_middleware, RateLimiter, SessionAuth, SESSION_COOKIE_NAME,
 };
 use crate::settings::{branding_theme_css, AppSettings, BrandingConfig};
 use crate::state::AppPersistentState;
 use crate::streaming::{poster_handler, stream_media_handler};
 use crate::subtitles::load_sanitized_vtt;
-use crate::transcode::{detect_ffmpeg, transcode_handler};
+use crate::transcode::{
+    detect_ffmpeg, detect_ffprobe, embedded_sub_handler, probe_media_handler, transcode_handler,
+    MediaProbe,
+};
 
 const INDEX_HTML: &str = include_str!("web/index.html");
 const STYLE_CSS: &str = include_str!("web/style.css");
+const I18N_JS: &str = include_str!("web/i18n.js");
 const APP_JS: &str = include_str!("web/app.js");
 const LOGO_PNG: &[u8] = include_bytes!("../assets/logo.png");
 const FAVICON_ICO: &[u8] = include_bytes!("../assets/icon.ico");
 const MAX_IMAGE_UPLOAD_BYTES: usize = 10 * 1024 * 1024;
 
+pub type TitleCallback = Arc<dyn Fn(String) + Send + Sync>;
+
 pub struct AppState {
     pub config: Config,
-    pub canonical_media_dir: RwLock<PathBuf>,
+    pub canonical_media_dirs: RwLock<Vec<PathBuf>>,
     pub settings: RwLock<AppSettings>,
     pub library: RwLock<Arc<Library>>,
     pub persistent: RwLock<AppPersistentState>,
     pub ffmpeg_available: bool,
+    pub ffprobe_available: bool,
     pub transcode_sem: Arc<Semaphore>,
     pub thumb_sem: Arc<Semaphore>,
     pub conn_sem: Arc<Semaphore>,
     pub rate_limiter: Arc<RateLimiter>,
-    pub auth: Option<Arc<SessionAuth>>,
+    pub auth: RwLock<Option<Arc<SessionAuth>>>,
+    pub probe_cache: RwLock<HashMap<String, MediaProbe>>,
+    pub on_title_change: RwLock<Option<TitleCallback>>,
     pub self_sha256: String,
     pub lan_url: RwLock<String>,
     pub active_pids: Mutex<Vec<u32>>,
@@ -138,11 +151,11 @@ pub fn format_lan_url(host: &str, port: u16) -> String {
 }
 
 pub async fn rescan_now(state: &Arc<AppState>) -> (usize, usize) {
-    let root = state.canonical_media_dir.read().await.clone();
+    let roots = state.canonical_media_dirs.read().await.clone();
     let settings = state.settings.read().await.clone();
     let data_dir = state.config.data_dir.clone();
     let Ok(new_lib) =
-        tokio::task::spawn_blocking(move || scan_library(&root, &settings, &data_dir)).await
+        tokio::task::spawn_blocking(move || scan_library(&roots, &settings, &data_dir)).await
     else {
         let lib = state.library.read().await;
         return (lib.items.len(), lib.rejected_count);
@@ -150,6 +163,7 @@ pub async fn rescan_now(state: &Arc<AppState>) -> (usize, usize) {
     let count = new_lib.items.len();
     let rejected = new_lib.rejected_count;
     *state.library.write().await = Arc::new(new_lib);
+    state.probe_cache.write().await.clear();
     (count, rejected)
 }
 
@@ -162,27 +176,45 @@ pub fn init_app_state(cfg: Config) -> Result<Arc<AppState>, String> {
 
     let settings = AppSettings::load(&cfg.data_dir);
 
-    // If --media-dir was not passed explicitly, prefer previously saved folder from settings.json.
-    let effective_media_dir = if !cfg.media_dir_explicit {
-        settings
-            .media_dir
-            .clone()
-            .filter(|p| p.is_dir())
-            .unwrap_or_else(|| cfg.media_dir.clone())
+    let canonical_media_dirs: Vec<PathBuf> = if cfg.media_dir_explicit {
+        std::fs::create_dir_all(&cfg.media_dir)
+            .map_err(|e| format!("Failed to create media dir {:?}: {e}", cfg.media_dir))?;
+        let canon = std::fs::canonicalize(&cfg.media_dir)
+            .map_err(|e| format!("Failed to canonicalize media dir: {e}"))?;
+        vec![canon]
     } else {
-        cfg.media_dir.clone()
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        for p in settings.effective_media_dirs(&cfg.media_dir) {
+            if p.is_dir() {
+                if let Ok(canon) = std::fs::canonicalize(&p) {
+                    if !dirs.contains(&canon) {
+                        dirs.push(canon);
+                    }
+                }
+            }
+        }
+        if dirs.is_empty() {
+            std::fs::create_dir_all(&cfg.media_dir)
+                .map_err(|e| format!("Failed to create media dir {:?}: {e}", cfg.media_dir))?;
+            let canon = std::fs::canonicalize(&cfg.media_dir)
+                .map_err(|e| format!("Failed to canonicalize media dir: {e}"))?;
+            dirs.push(canon);
+        }
+        dirs
     };
 
-    std::fs::create_dir_all(&effective_media_dir)
-        .map_err(|e| format!("Failed to create media dir {:?}: {e}", effective_media_dir))?;
-
-    let canonical_media_dir = std::fs::canonicalize(&effective_media_dir)
-        .map_err(|e| format!("Failed to canonicalize media dir: {e}"))?;
-
-    let initial_lib = scan_library(&canonical_media_dir, &settings, &cfg.data_dir);
+    let initial_lib = scan_library(&canonical_media_dirs, &settings, &cfg.data_dir);
     let persistent = AppPersistentState::load(&cfg.data_dir);
     let ffmpeg_available = detect_ffmpeg();
-    let auth = cfg.pin.as_deref().map(|p| Arc::new(SessionAuth::new(p)));
+    let ffprobe_available = detect_ffprobe();
+    let auth = if let Some(pin) = cfg.pin.as_deref() {
+        Some(Arc::new(SessionAuth::new(pin)))
+    } else {
+        settings
+            .pin_auth
+            .clone()
+            .map(|salted| Arc::new(SessionAuth::from_salted(salted)))
+    };
     let self_sha256 = compute_self_sha256().unwrap_or_else(|| "unavailable".to_string());
     let lan_url = format_lan_url(&cfg.host, cfg.port);
 
@@ -192,12 +224,15 @@ pub fn init_app_state(cfg: Config) -> Result<Arc<AppState>, String> {
         conn_sem: Arc::new(Semaphore::new(cfg.max_connections)),
         rate_limiter: Arc::new(RateLimiter::new()),
         config: cfg,
-        canonical_media_dir: RwLock::new(canonical_media_dir),
+        canonical_media_dirs: RwLock::new(canonical_media_dirs),
         settings: RwLock::new(settings),
         library: RwLock::new(Arc::new(initial_lib)),
         persistent: RwLock::new(persistent),
         ffmpeg_available,
-        auth,
+        ffprobe_available,
+        auth: RwLock::new(auth),
+        probe_cache: RwLock::new(HashMap::new()),
+        on_title_change: RwLock::new(None),
         self_sha256,
         lan_url: RwLock::new(lan_url),
         active_pids: Mutex::new(Vec::new()),
@@ -219,12 +254,14 @@ pub fn build_app(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/", get(index_handler))
         .route("/assets/style.css", get(style_handler))
+        .route("/assets/i18n.js", get(i18n_script_handler))
         .route("/assets/app.js", get(script_handler))
         .route("/assets/logo.png", get(logo_png_handler))
         .route("/favicon.ico", get(favicon_handler))
         .route("/api/branding", get(branding_handler))
         .route("/api/branding/theme.css", get(branding_theme_css_handler))
         .route("/api/branding/image/{kind}", get(branding_image_handler))
+        .route("/api/qr.svg", get(qr_svg_handler))
         .route("/api/auth/status", get(auth_status_handler))
         .route("/api/auth/login", post(auth_login_handler))
         .route("/api/auth/logout", post(auth_logout_handler))
@@ -233,6 +270,11 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/api/rescan", post(rescan_handler))
         .route("/api/stream/{id}", get(stream_media_handler))
         .route("/api/transcode/{id}", get(transcode_handler))
+        .route("/api/probe/{id}", get(probe_media_handler))
+        .route(
+            "/api/embedded-sub/{id}/{stream_idx}",
+            get(embedded_sub_handler),
+        )
         .route("/api/poster/{id}", get(poster_handler))
         .route("/api/subtitle/{id}/{idx}", get(subtitle_handler))
         .route("/api/state", get(get_state_handler))
@@ -242,6 +284,13 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/api/admin/security-status", get(security_status_handler))
         .route("/api/admin/browse", get(browse_dirs_handler))
         .route("/api/admin/media-dir", post(set_media_dir_handler))
+        .route("/api/admin/media-dirs", post(media_dirs_handler))
+        .route("/api/admin/pin", post(update_pin_handler))
+        .route(
+            "/api/admin/profile-rules",
+            post(update_profile_rules_handler),
+        )
+        .route("/api/admin/profiles/{name}", delete(delete_profile_handler))
         .route("/api/admin/branding", post(update_branding_handler))
         .route(
             "/api/admin/branding/image/{kind}",
@@ -272,6 +321,17 @@ async fn style_handler() -> Response {
     ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], STYLE_CSS).into_response()
 }
 
+async fn i18n_script_handler() -> Response {
+    (
+        [(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        I18N_JS,
+    )
+        .into_response()
+}
+
 async fn script_handler() -> Response {
     (
         [(
@@ -295,21 +355,15 @@ async fn logo_png_handler() -> Response {
 }
 
 async fn favicon_handler(State(state): State<Arc<AppState>>) -> Response {
-    // Serve user-uploaded custom logo as browser tab icon when present.
     let dir = state.config.data_dir.join("branding");
-    for ext in ["jpg", "png", "webp"] {
-        let p = dir.join(format!("logo.{ext}"));
-        if p.is_file() {
-            if let Ok(mime) = verify_magic_bytes(&p, ext) {
-                if let Ok(bytes) = tokio::fs::read(&p).await {
-                    return Response::builder()
-                        .status(StatusCode::OK)
-                        .header(header::CONTENT_TYPE, HeaderValue::from_static(mime))
-                        .header(header::CACHE_CONTROL, "no-store")
-                        .body(axum::body::Body::from(bytes))
-                        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
-                }
-            }
+    if let Some((p, mime)) = find_verified_image(&dir, "logo") {
+        if let Ok(bytes) = tokio::fs::read(&p).await {
+            return Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, HeaderValue::from_static(mime))
+                .header(header::CACHE_CONTROL, "no-store")
+                .body(axum::body::Body::from(bytes))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
         }
     }
     (
@@ -320,6 +374,19 @@ async fn favicon_handler(State(state): State<Arc<AppState>>) -> Response {
         FAVICON_ICO,
     )
         .into_response()
+}
+
+async fn qr_svg_handler(State(state): State<Arc<AppState>>) -> Response {
+    let url = state.lan_url.read().await.clone();
+    match render_qr_svg(&url) {
+        Ok(svg) => Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "image/svg+xml; charset=utf-8")
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(axum::body::Body::from(svg))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+        Err(msg) => (StatusCode::BAD_REQUEST, msg).into_response(),
+    }
 }
 
 async fn branding_handler(State(state): State<Arc<AppState>>) -> Json<BrandingConfig> {
@@ -344,19 +411,14 @@ async fn branding_image_handler(
         return (StatusCode::NOT_FOUND, "Not found").into_response();
     }
     let dir = state.config.data_dir.join("branding");
-    for ext in ["jpg", "png", "webp"] {
-        let p = dir.join(format!("{kind}.{ext}"));
-        if p.is_file() {
-            if let Ok(mime) = verify_magic_bytes(&p, ext) {
-                if let Ok(bytes) = tokio::fs::read(&p).await {
-                    return Response::builder()
-                        .status(StatusCode::OK)
-                        .header(header::CONTENT_TYPE, HeaderValue::from_static(mime))
-                        .header(header::CACHE_CONTROL, "no-store")
-                        .body(axum::body::Body::from(bytes))
-                        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
-                }
-            }
+    if let Some((p, mime)) = find_verified_image(&dir, &kind) {
+        if let Ok(bytes) = tokio::fs::read(&p).await {
+            return Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, HeaderValue::from_static(mime))
+                .header(header::CACHE_CONTROL, "no-store")
+                .body(axum::body::Body::from(bytes))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
         }
     }
     (StatusCode::NOT_FOUND, "Image not found").into_response()
@@ -372,7 +434,8 @@ async fn auth_status_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Json<AuthStatusResp> {
-    let (pin_required, authenticated) = match &state.auth {
+    let auth_opt = state.auth.read().await.clone();
+    let (pin_required, authenticated) = match auth_opt {
         Some(auth) => (true, auth.is_request_authenticated(&headers)),
         None => (false, true),
     };
@@ -391,7 +454,8 @@ async fn auth_login_handler(
     State(state): State<Arc<AppState>>,
     Json(req): Json<LoginReq>,
 ) -> Response {
-    let Some(auth) = &state.auth else {
+    let auth_opt = state.auth.read().await.clone();
+    let Some(auth) = auth_opt else {
         return Json(serde_json::json!({ "ok": true })).into_response();
     };
     if !auth.verify_pin(req.pin.trim()) {
@@ -424,6 +488,7 @@ struct InfoResp {
     version: &'static str,
     lan_url: String,
     ffmpeg_available: bool,
+    ffprobe_available: bool,
     lan_only: bool,
     pin_enabled: bool,
     binary_sha256: String,
@@ -433,6 +498,8 @@ struct InfoResp {
     is_local_admin: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     media_dir: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    media_dirs: Option<Vec<String>>,
 }
 
 async fn info_handler(
@@ -442,30 +509,33 @@ async fn info_handler(
     let is_local_admin = is_loopback_ip(addr.ip());
     let lib = state.library.read().await;
     let lan_url = state.lan_url.read().await.clone();
-    let media_dir = if is_local_admin {
-        Some(
-            state
-                .canonical_media_dir
-                .read()
-                .await
-                .to_string_lossy()
-                .to_string(),
-        )
+    let pin_enabled = state.auth.read().await.is_some();
+    let (media_dir, media_dirs) = if is_local_admin {
+        let dirs: Vec<String> = state
+            .canonical_media_dirs
+            .read()
+            .await
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect();
+        (dirs.first().cloned(), Some(dirs))
     } else {
-        None
+        (None, None)
     };
     Json(InfoResp {
         version: env!("CARGO_PKG_VERSION"),
         lan_url,
         ffmpeg_available: state.ffmpeg_available,
+        ffprobe_available: state.ffprobe_available,
         lan_only: !state.config.allow_non_lan,
-        pin_enabled: state.auth.is_some(),
+        pin_enabled,
         binary_sha256: state.self_sha256.clone(),
         media_count: lib.items.len(),
         rejected_count: lib.rejected_count,
         suspicious_count: lib.suspicious_count,
         is_local_admin,
         media_dir,
+        media_dirs,
     })
 }
 
@@ -505,8 +575,8 @@ async fn subtitle_handler(
     let Some(track) = track else {
         return (StatusCode::NOT_FOUND, "Subtitle not found").into_response();
     };
-    let canon_root = state.canonical_media_dir.read().await.clone();
-    let Some(safe_path) = canonical_within(&canon_root, &track.path) else {
+    let canon_roots = state.canonical_media_dirs.read().await.clone();
+    let Some(safe_path) = canonical_within_any(&canon_roots, &track.path) else {
         return (StatusCode::FORBIDDEN, "Invalid subtitle path").into_response();
     };
     match tokio::task::spawn_blocking(move || load_sanitized_vtt(&safe_path)).await {
@@ -531,6 +601,16 @@ async fn update_progress_handler(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ProgressReq>,
 ) -> Response {
+    // Reject progress writes for nonexistent media IDs so state.json cannot be bloated.
+    let exists = state.library.read().await.items.contains_key(&req.media_id);
+    if !exists {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "Medya bulunamadi" })),
+        )
+            .into_response();
+    }
+
     let mut persistent = state.persistent.write().await;
     match persistent.update_progress(&req.profile, &req.media_id, req.position, req.duration) {
         Ok(entry) => {

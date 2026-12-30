@@ -2,20 +2,41 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use std::io::SeekFrom;
+use std::io::{self, SeekFrom};
 use std::path::Path as StdPath;
+use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::Arc;
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use std::task::{Context, Poll};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, ReadBuf};
 use tokio::process::Command;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio_util::io::ReaderStream;
 
 use crate::security::{
-    canonical_within, is_direct_navigation_download, verify_magic_bytes, verify_magic_slice,
+    canonical_within_any, find_verified_image, is_direct_navigation_download, verify_magic_bytes,
+    verify_magic_slice,
 };
 use crate::AppState;
 
 const STREAM_CHUNK_SIZE: usize = 256 * 1024;
+
+/// Holds a connection semaphore permit alive until the HTTP response stream finishes or drops.
+struct PermitReader<R> {
+    inner: R,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for PermitReader<R> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
 
 /// Parses a single HTTP `Range: bytes=...` header into an inclusive `(start, end)` byte range.
 pub fn parse_range_header(header_val: &str, file_size: u64) -> Result<(u64, u64), ()> {
@@ -79,9 +100,13 @@ pub async fn stream_media_handler(
         return (StatusCode::NOT_FOUND, "Media not found").into_response();
     };
 
+    let Ok(conn_permit) = state.conn_sem.clone().try_acquire_owned() else {
+        return (StatusCode::SERVICE_UNAVAILABLE, "Server busy").into_response();
+    };
+
     // Re-verify path containment and open file once asynchronously.
-    let canon_root = state.canonical_media_dir.read().await.clone();
-    let Some(safe_path) = canonical_within(&canon_root, &item.path) else {
+    let canon_roots = state.canonical_media_dirs.read().await.clone();
+    let Some(safe_path) = canonical_within_any(&canon_roots, &item.path) else {
         return (StatusCode::FORBIDDEN, "Invalid media path").into_response();
     };
 
@@ -118,7 +143,11 @@ pub async fn stream_media_handler(
             return (StatusCode::INTERNAL_SERVER_ERROR, "Seek failed").into_response();
         }
         let chunk_len = end - start + 1;
-        let stream = ReaderStream::with_capacity(file.take(chunk_len), STREAM_CHUNK_SIZE);
+        let reader = PermitReader {
+            inner: file.take(chunk_len),
+            _permit: conn_permit,
+        };
+        let stream = ReaderStream::with_capacity(reader, STREAM_CHUNK_SIZE);
 
         Response::builder()
             .status(StatusCode::PARTIAL_CONTENT)
@@ -137,7 +166,11 @@ pub async fn stream_media_handler(
         if file.seek(SeekFrom::Start(0)).await.is_err() {
             return (StatusCode::INTERNAL_SERVER_ERROR, "Seek failed").into_response();
         }
-        let stream = ReaderStream::with_capacity(file, STREAM_CHUNK_SIZE);
+        let reader = PermitReader {
+            inner: file,
+            _permit: conn_permit,
+        };
+        let stream = ReaderStream::with_capacity(reader, STREAM_CHUNK_SIZE);
         Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, HeaderValue::from_static(mime))
@@ -160,19 +193,14 @@ pub async fn poster_handler(
 
     // 0) Serve custom uploaded poster (works for both media IDs and series IDs).
     let custom_dir = state.config.data_dir.join("posters");
-    for ext in ["jpg", "png", "webp"] {
-        let cand = custom_dir.join(format!("{id}.{ext}"));
-        if cand.is_file() {
-            if let Ok(mime) = verify_magic_bytes(&cand, ext) {
-                if let Ok(bytes) = tokio::fs::read(&cand).await {
-                    return Response::builder()
-                        .status(StatusCode::OK)
-                        .header(header::CONTENT_TYPE, HeaderValue::from_static(mime))
-                        .header(header::CACHE_CONTROL, "no-cache")
-                        .body(Body::from(bytes))
-                        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
-                }
-            }
+    if let Some((cand, mime)) = find_verified_image(&custom_dir, &id) {
+        if let Ok(bytes) = tokio::fs::read(&cand).await {
+            return Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, HeaderValue::from_static(mime))
+                .header(header::CACHE_CONTROL, "no-cache")
+                .body(Body::from(bytes))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
         }
     }
 
@@ -185,9 +213,9 @@ pub async fn poster_handler(
     };
 
     // 1) Serve verified sidecar poster if available.
-    let canon_root = state.canonical_media_dir.read().await.clone();
+    let canon_roots = state.canonical_media_dirs.read().await.clone();
     if let Some(poster_path) = item.poster_path {
-        if let Some(safe_poster) = canonical_within(&canon_root, &poster_path) {
+        if let Some(safe_poster) = canonical_within_any(&canon_roots, &poster_path) {
             if let Some(ext) = safe_poster
                 .extension()
                 .and_then(|e| e.to_str())
@@ -216,7 +244,7 @@ pub async fn poster_handler(
     let thumb_path = thumb_dir.join(format!("{id}.jpg"));
 
     if !thumb_path.exists() {
-        let Some(safe_media) = canonical_within(&canon_root, &item.path) else {
+        let Some(safe_media) = canonical_within_any(&canon_roots, &item.path) else {
             return (StatusCode::FORBIDDEN, "Invalid media path").into_response();
         };
         if verify_magic_bytes(&safe_media, &item.extension).is_err() {
@@ -225,10 +253,14 @@ pub async fn poster_handler(
         let Ok(_permit) = state.thumb_sem.clone().acquire_owned().await else {
             return (StatusCode::SERVICE_UNAVAILABLE, "Busy").into_response();
         };
-        // Re-check after waiting for semaphore.
+        // Re-check after waiting for semaphore; use unique temp filename to avoid races.
         if !thumb_path.exists() {
             let _ = tokio::fs::create_dir_all(&thumb_dir).await;
-            let tmp_path = thumb_dir.join(format!("{id}.tmp.jpg"));
+            let nonce = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let tmp_path = thumb_dir.join(format!("{id}.{}.{nonce}.tmp.jpg", std::process::id()));
             let ok = run_ffmpeg_thumb(&state, &safe_media, &tmp_path, "00:00:15").await
                 || run_ffmpeg_thumb(&state, &safe_media, &tmp_path, "00:00:01").await;
             if ok {

@@ -1,7 +1,9 @@
 use movieserver::config::Config;
-use movieserver::library::{parse_media_filename, Category};
+use movieserver::library::{compute_dirs_fingerprint, parse_media_filename, Category};
+use movieserver::qr::render_qr_svg;
 use movieserver::security::{
     canonical_within, detect_image_magic, is_lan_ip, is_loopback_ip, verify_magic_bytes,
+    RateLimiter,
 };
 use movieserver::settings::{
     branding_theme_css, validate_hex_color, validate_splash_animation, BrandingConfig,
@@ -344,6 +346,9 @@ async fn end_to_end_http_security_streaming_subtitles_and_pin() {
     assert!(html.contains("MOVIESERVER"));
     assert!(html.contains("id=\"lang-overlay\""));
     assert!(html.contains("id=\"lang-select\""));
+    assert!(html.contains("src=\"/assets/i18n.js\""));
+    assert!(html.contains("id=\"studio-qr-img\""));
+    assert!(html.contains("id=\"transcode-seek-bar\""));
 
     // 2) Protected API returns 401 before PIN login.
     let (unauth_head, _) = raw_http_request(
@@ -557,6 +562,173 @@ async fn end_to_end_http_security_streaming_subtitles_and_pin() {
     let rules_str = sec_json["firewall_rules"].as_str().unwrap();
     assert!(rules_str.contains("NoDriveTypeAutoRun"));
     assert!(rules_str.contains("MovieServer-Block-Outbound-LAN-192"));
+
+    // 10) v0.3.0 endpoints: QR SVG, transcode document-block, progress 404, media-dirs validation, parental rules, dynamic PIN.
+    let (qr_head, qr_body) = raw_http_request(
+        addr,
+        &format!("GET /api/qr.svg HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"),
+    )
+    .await;
+    assert!(qr_head.starts_with("HTTP/1.1 200"), "got: {qr_head}");
+    assert!(qr_head.to_ascii_lowercase().contains("content-type: image/svg+xml"));
+    assert!(String::from_utf8_lossy(&qr_body).contains("<svg"));
+
+    let (tr_dl_head, _) = raw_http_request(
+        addr,
+        &format!("GET /api/transcode/{media_id} HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nSec-Fetch-Dest: document\r\nConnection: close\r\n\r\n"),
+    )
+    .await;
+    assert!(tr_dl_head.starts_with("HTTP/1.1 403"), "expected 403, got: {tr_dl_head}");
+
+    let bad_prog = r#"{"profile":"Ev","media_id":"doesnotexist0000","position":12.0,"duration":100.0}"#;
+    let (pr_head, _) = raw_http_request(
+        addr,
+        &format!("POST /api/progress HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", bad_prog.len(), bad_prog),
+    )
+    .await;
+    assert!(pr_head.starts_with("HTTP/1.1 404"), "expected 404, got: {pr_head}");
+
+    let bad_dir = r#"{"action":"add","path":"Z:\\nonexistent_typo_folder_xyz"}"#;
+    let (md_head, _) = raw_http_request(
+        addr,
+        &format!("POST /api/admin/media-dirs HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", bad_dir.len(), bad_dir),
+    )
+    .await;
+    assert!(md_head.starts_with("HTTP/1.1 400"), "expected 400, got: {md_head}");
+
+    let rule_body = r#"{"profile":"Ev","blocked_tags":["Korku","+18"]}"#;
+    let (rl_head, rl_body) = raw_http_request(
+        addr,
+        &format!("POST /api/admin/profile-rules HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", rule_body.len(), rule_body),
+    )
+    .await;
+    assert!(rl_head.starts_with("HTTP/1.1 200"), "got: {rl_head}");
+    let rl_json: serde_json::Value = serde_json::from_slice(&rl_body).unwrap();
+    assert_eq!(rl_json["blocked_tags"].as_array().unwrap().len(), 2);
+
+    // Disable PIN dynamically and confirm /api/library becomes accessible without cookie.
+    let pin_off = r#"{"pin":""}"#;
+    let (po_off_head, _) = raw_http_request(
+        addr,
+        &format!("POST /api/admin/pin HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", pin_off.len(), pin_off),
+    )
+    .await;
+    assert!(po_off_head.starts_with("HTTP/1.1 200"), "got: {po_off_head}");
+    let (lib_open_head, _) = raw_http_request(
+        addr,
+        "GET /api/library HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(lib_open_head.starts_with("HTTP/1.1 200"), "expected 200 after disabling PIN, got: {lib_open_head}");
+
+    // Re-enable PIN dynamically and confirm unauthenticated /api/library is blocked again.
+    let pin_on = r#"{"pin":"9876"}"#;
+    let (po_on_head, _) = raw_http_request(
+        addr,
+        &format!("POST /api/admin/pin HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", pin_on.len(), pin_on),
+    )
+    .await;
+    assert!(po_on_head.starts_with("HTTP/1.1 200"), "got: {po_on_head}");
+    let (lib_locked_head, _) = raw_http_request(
+        addr,
+        "GET /api/library HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(lib_locked_head.starts_with("HTTP/1.1 401"), "expected 401 after enabling PIN, got: {lib_locked_head}");
+
+    server.abort();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn qr_svg_utf16_subtitles_numeric_dialog_and_rate_limiter() {
+    // 1) Pure-Rust QR code SVG
+    let svg = render_qr_svg("http://192.168.1.10:8080").unwrap();
+    assert!(svg.starts_with("<svg"));
+    assert!(svg.contains("viewBox="));
+    assert!(svg.contains("<path"));
+    assert!(render_qr_svg(&"x".repeat(90)).is_err());
+
+    // 2) UTF-16LE SRT with BOM and numeric dialog line ("1984")
+    let dir = make_temp_dir("utf16sub");
+    let sub_path = dir.join("num.en.srt");
+    let text = "1\r\n00:00:01,000 --> 00:00:03,000\r\n1984\r\n\r\n2\r\n00:00:04,000 --> 00:00:06,000\r\nHello\r\n";
+    let mut bytes = vec![0xFFu8, 0xFEu8];
+    for unit in text.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    fs::write(&sub_path, bytes).unwrap();
+    let vtt = load_sanitized_vtt(&sub_path).unwrap();
+    assert!(vtt.contains("1984"), "numeric dialog line should be preserved: {vtt}");
+    assert!(vtt.contains("Hello"));
+    assert!(!vtt.contains("\n1\n"));
+
+    // 3) Directory fingerprint changes when a file is added
+    let fp1 = compute_dirs_fingerprint(&[dir.clone()]);
+    fs::write(dir.join("new.mp4"), b"dummy").unwrap();
+    let fp2 = compute_dirs_fingerprint(&[dir.clone()]);
+    assert_ne!(fp1, fp2);
+
+    // 4) RateLimiter caps
+    let rl = RateLimiter::new();
+    let ip: IpAddr = "192.168.1.55".parse().unwrap();
+    for _ in 0..10 {
+        assert!(rl.allow_login(ip));
+    }
+    assert!(!rl.allow_login(ip));
+    for _ in 0..300 {
+        assert!(rl.allow_general(ip));
+    }
+    assert!(!rl.allow_general(ip));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn non_loopback_peer_blocked_from_admin_and_rescan() {
+    let root = make_temp_dir("lan_block");
+    let media_dir = root.join("media");
+    let data_dir = root.join("data");
+    fs::create_dir_all(&media_dir).unwrap();
+
+    let cfg = Config {
+        host: "127.0.0.1".to_string(),
+        port: 0,
+        media_dir,
+        data_dir,
+        ..Config::default()
+    };
+    let state = init_app_state(cfg).unwrap();
+    let app = build_app(state).layer(axum::middleware::from_fn(
+        |mut req: axum::extract::Request, next: axum::middleware::Next| async move {
+            req.extensions_mut()
+                .insert(axum::extract::ConnectInfo(SocketAddr::from((
+                    [192, 168, 1, 50],
+                    44444,
+                ))));
+            next.run(req).await
+        },
+    ));
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app.into_make_service()).await.unwrap();
+    });
+
+    let (adm_head, _) = raw_http_request(
+        addr,
+        "GET /api/admin/settings HTTP/1.1\r\nHost: 192.168.1.10\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(adm_head.starts_with("HTTP/1.1 403"), "expected 403 on admin, got: {adm_head}");
+
+    let (rescan_head, _) = raw_http_request(
+        addr,
+        "POST /api/rescan HTTP/1.1\r\nHost: 192.168.1.10\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(rescan_head.starts_with("HTTP/1.1 403"), "expected 403 on rescan, got: {rescan_head}");
 
     server.abort();
     let _ = fs::remove_dir_all(&root);

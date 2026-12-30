@@ -1,10 +1,14 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use crate::security::{canonical_within, hex_encode, verify_magic_bytes, verify_subtitle_file};
+use crate::security::{
+    canonical_within, find_verified_image, hex_encode, verify_magic_bytes, verify_subtitle_file,
+};
 use crate::settings::AppSettings;
 use crate::state::now_unix_secs;
 
@@ -127,217 +131,269 @@ pub fn is_browser_native(ext: &str) -> bool {
 }
 
 fn has_custom_poster(data_dir: &Path, id: &str) -> bool {
-    let dir = data_dir.join("posters");
-    ["jpg", "png", "webp"]
-        .iter()
-        .any(|ext| dir.join(format!("{id}.{ext}")).is_file())
+    find_verified_image(&data_dir.join("posters"), id).is_some()
 }
 
-/// Scans `canonical_root` recursively, validating every media file, poster, and subtitle.
-pub fn scan_library(canonical_root: &Path, settings: &AppSettings, data_dir: &Path) -> Library {
+/// Computes a lightweight fingerprint (entry counts & folder mtimes up to depth 2)
+/// so the background watcher detects added/removed files or USB drives quickly.
+pub fn compute_dirs_fingerprint(roots: &[PathBuf]) -> u64 {
+    let mut h = DefaultHasher::new();
+    for root in roots {
+        root.hash(&mut h);
+        fingerprint_walk(root, 0, &mut h);
+    }
+    h.finish()
+}
+
+fn fingerprint_walk(dir: &Path, depth: usize, h: &mut DefaultHasher) {
+    if depth > 2 {
+        return;
+    }
+    let Ok(meta) = std::fs::metadata(dir) else {
+        0u8.hash(h);
+        return;
+    };
+    1u8.hash(h);
+    if let Ok(mtime) = meta.modified() {
+        if let Ok(dur) = mtime.duration_since(UNIX_EPOCH) {
+            dur.as_secs().hash(h);
+        }
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut count = 0usize;
+    let mut names: Vec<String> = Vec::new();
+    for entry in rd.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        count += 1;
+        if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            fingerprint_walk(&entry.path(), depth + 1, h);
+        } else if names.len() < 128 {
+            names.push(name);
+        }
+    }
+    names.sort();
+    count.hash(h);
+    names.hash(h);
+}
+
+/// Scans one or more `canonical_roots` recursively, validating every media file, poster, and subtitle.
+pub fn scan_library(canonical_roots: &[PathBuf], settings: &AppSettings, data_dir: &Path) -> Library {
     let mut lib = Library {
         scanned_at: now_unix_secs(),
         ..Default::default()
     };
     let mut all_tags: BTreeSet<String> = BTreeSet::new();
-
-    let mut files: Vec<PathBuf> = Vec::new();
-    collect_files(canonical_root, canonical_root, 0, &mut files);
-
-    // Group auxiliary files by directory for fast sidecar lookups.
-    let mut dir_images: HashMap<PathBuf, Vec<(String, PathBuf)>> = HashMap::new();
-    let mut dir_subs: HashMap<PathBuf, Vec<(String, String, PathBuf)>> = HashMap::new();
-
-    for path in &files {
-        let Some(ext) = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_lowercase())
-        else {
-            continue;
-        };
-        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        let Some(parent) = path.parent() else {
-            continue;
-        };
-
-        let rel_display = path
-            .strip_prefix(canonical_root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/");
-
-        if DANGEROUS_EXTS.contains(&ext.as_str()) {
-            // Flagged purely by filename; never opened or executed.
-            record_suspicious(&mut lib, rel_display, "Tehlikeli çalıştırılabilir/betik dosyası");
-            continue;
-        }
-
-        if IMAGE_EXTS.contains(&ext.as_str()) {
-            if verify_magic_bytes(path, &ext).is_ok() {
-                dir_images
-                    .entry(parent.to_path_buf())
-                    .or_default()
-                    .push((stem.to_ascii_lowercase(), path.clone()));
-            } else {
-                record_suspicious(&mut lib, rel_display, "Sahte veya bozuk görsel imzası");
-            }
-        } else if SUB_EXTS.contains(&ext.as_str()) {
-            if verify_subtitle_file(path).is_ok() {
-                dir_subs.entry(parent.to_path_buf()).or_default().push((
-                    stem.to_ascii_lowercase(),
-                    ext,
-                    path.clone(),
-                ));
-            } else {
-                record_suspicious(&mut lib, rel_display, "Güvensiz veya ikili altyazı dosyası");
-            }
-        }
-    }
-
     let mut series_map: BTreeMap<String, BTreeMap<u32, Vec<MediaItem>>> = BTreeMap::new();
 
-    for path in files {
-        let Some(ext) = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_lowercase())
-        else {
-            continue;
-        };
-        if !VIDEO_EXTS.contains(&ext.as_str()) {
+    for (root_idx, canonical_root) in canonical_roots.iter().enumerate() {
+        if !canonical_root.is_dir() {
             continue;
         }
+        let root_hash = stable_id(&canonical_root.to_string_lossy());
+        let mut files: Vec<PathBuf> = Vec::new();
+        collect_files(canonical_root, canonical_root, 0, &mut files, &mut lib);
 
-        let raw_rel = path
-            .strip_prefix(canonical_root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .replace('\\', "/");
+        // Group auxiliary files by directory for fast sidecar lookups.
+        let mut dir_images: HashMap<PathBuf, Vec<(String, PathBuf)>> = HashMap::new();
+        let mut dir_subs: HashMap<PathBuf, Vec<(String, String, PathBuf)>> = HashMap::new();
 
-        let Some(safe_path) = canonical_within(canonical_root, &path) else {
-            lib.rejected_count += 1;
-            record_suspicious(&mut lib, raw_rel, "Klasör dışı symlink engellendi");
-            continue;
-        };
+        for path in &files {
+            let Some(ext) = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase())
+            else {
+                continue;
+            };
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let Some(parent) = path.parent() else {
+                continue;
+            };
 
-        let Ok(mime) = verify_magic_bytes(&safe_path, &ext) else {
-            lib.rejected_count += 1;
-            record_suspicious(&mut lib, raw_rel, "Sahte/bozuk medya imzası (engellendi)");
-            continue;
-        };
+            let rel_display = path
+                .strip_prefix(canonical_root)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .replace('\\', "/");
 
-        let Ok(meta) = std::fs::metadata(&safe_path) else {
-            continue;
-        };
-        let modified_ts = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+            if DANGEROUS_EXTS.contains(&ext.as_str()) {
+                // Flagged purely by filename; never opened or executed.
+                record_suspicious(&mut lib, rel_display, "Tehlikeli çalıştırılabilir/betik dosyası");
+                continue;
+            }
 
-        let rel = safe_path
-            .strip_prefix(canonical_root)
-            .unwrap_or(&safe_path);
-        let rel_norm = rel.to_string_lossy().replace('\\', "/");
-        let id = stable_id(&rel_norm);
-
-        let stem = safe_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Video")
-            .to_string();
-
-        let parent_folders: Vec<String> = rel
-            .parent()
-            .map(|p| {
-                p.components()
-                    .filter_map(|c| c.as_os_str().to_str().map(String::from))
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        let parsed = parse_media_filename(&stem, &parent_folders);
-
-        let parent_dir = safe_path.parent().map(Path::to_path_buf).unwrap_or_default();
-        let stem_lower = stem.to_ascii_lowercase();
-
-        let poster_path = find_poster(&parent_dir, &stem_lower, &dir_images);
-        let subtitles = find_subtitles(&parent_dir, &stem_lower, &dir_subs);
-
-        let mut item = MediaItem {
-            id: id.clone(),
-            title: parsed.title,
-            year: parsed.year,
-            category: parsed.category,
-            series_name: parsed.series_name.clone(),
-            season: parsed.season,
-            episode: parsed.episode,
-            browser_native: is_browser_native(&ext),
-            extension: ext,
-            mime: mime.to_string(),
-            size_bytes: meta.len(),
-            modified_ts,
-            has_poster: poster_path.is_some() || has_custom_poster(data_dir, &id),
-            tags: Vec::new(),
-            description: None,
-            subtitles,
-            path: safe_path,
-            poster_path,
-        };
-
-        if let Some(ov) = settings.overrides.get(&id) {
-            if let Some(t) = &ov.title {
-                if !t.trim().is_empty() {
-                    item.title = t.trim().to_string();
+            if IMAGE_EXTS.contains(&ext.as_str()) {
+                if verify_magic_bytes(path, &ext).is_ok() {
+                    dir_images
+                        .entry(parent.to_path_buf())
+                        .or_default()
+                        .push((stem.to_ascii_lowercase(), path.clone()));
+                } else {
+                    record_suspicious(&mut lib, rel_display, "Sahte veya bozuk görsel imzası");
                 }
-            }
-            if ov.year.is_some() {
-                item.year = ov.year;
-            }
-            if let Some(cat) = ov.category {
-                item.category = cat;
-            }
-            if ov.series_name.is_some() {
-                item.series_name = ov.series_name.clone();
-            }
-            if ov.season.is_some() {
-                item.season = ov.season;
-            }
-            if ov.episode.is_some() {
-                item.episode = ov.episode;
-            }
-            if !ov.tags.is_empty() {
-                item.tags = ov.tags.clone();
-                for tag in &item.tags {
-                    all_tags.insert(tag.clone());
+            } else if SUB_EXTS.contains(&ext.as_str()) {
+                if verify_subtitle_file(path).is_ok() {
+                    dir_subs.entry(parent.to_path_buf()).or_default().push((
+                        stem.to_ascii_lowercase(),
+                        ext,
+                        path.clone(),
+                    ));
+                } else {
+                    record_suspicious(&mut lib, rel_display, "Güvensiz veya ikili altyazı dosyası");
                 }
-            }
-            if ov.description.is_some() {
-                item.description = ov.description.clone();
             }
         }
 
-        lib.items.insert(id, item.clone());
+        for path in files {
+            let Some(ext) = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase())
+            else {
+                continue;
+            };
+            if !VIDEO_EXTS.contains(&ext.as_str()) {
+                continue;
+            }
 
-        match item.category {
-            Category::Movie => lib.movies.push(item),
-            Category::Video => lib.videos.push(item),
-            Category::Series => {
-                let sname = item
-                    .series_name
-                    .clone()
-                    .unwrap_or_else(|| "Dizi".to_string());
-                let season = item.season.unwrap_or(1);
-                series_map
-                    .entry(sname)
-                    .or_default()
-                    .entry(season)
-                    .or_default()
-                    .push(item);
+            let raw_rel = path
+                .strip_prefix(canonical_root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+
+            let Some(safe_path) = canonical_within(canonical_root, &path) else {
+                lib.rejected_count += 1;
+                record_suspicious(&mut lib, raw_rel, "Klasör dışı symlink engellendi");
+                continue;
+            };
+
+            let Ok(mime) = verify_magic_bytes(&safe_path, &ext) else {
+                lib.rejected_count += 1;
+                record_suspicious(&mut lib, raw_rel, "Sahte/bozuk medya imzası (engellendi)");
+                continue;
+            };
+
+            let Ok(meta) = std::fs::metadata(&safe_path) else {
+                continue;
+            };
+            let modified_ts = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+
+            let rel = safe_path
+                .strip_prefix(canonical_root)
+                .unwrap_or(&safe_path);
+            let rel_norm = rel.to_string_lossy().replace('\\', "/");
+            let mut id = stable_id(&rel_norm);
+            if root_idx > 0 && lib.items.contains_key(&id) {
+                id = stable_id(&format!("{root_hash}:{rel_norm}"));
+            }
+
+            let stem = safe_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Video")
+                .to_string();
+
+            let parent_folders: Vec<String> = rel
+                .parent()
+                .map(|p| {
+                    p.components()
+                        .filter_map(|c| c.as_os_str().to_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            let parsed = parse_media_filename(&stem, &parent_folders);
+
+            let parent_dir = safe_path.parent().map(Path::to_path_buf).unwrap_or_default();
+            let stem_lower = stem.to_ascii_lowercase();
+
+            let poster_path = find_poster(&parent_dir, &stem_lower, &dir_images);
+            let subtitles = find_subtitles(&parent_dir, &stem_lower, &dir_subs);
+
+            let mut item = MediaItem {
+                id: id.clone(),
+                title: parsed.title,
+                year: parsed.year,
+                category: parsed.category,
+                series_name: parsed.series_name.clone(),
+                season: parsed.season,
+                episode: parsed.episode,
+                browser_native: is_browser_native(&ext),
+                extension: ext,
+                mime: mime.to_string(),
+                size_bytes: meta.len(),
+                modified_ts,
+                has_poster: poster_path.is_some() || has_custom_poster(data_dir, &id),
+                tags: Vec::new(),
+                description: None,
+                subtitles,
+                path: safe_path,
+                poster_path,
+            };
+
+            if let Some(ov) = settings.overrides.get(&id) {
+                if let Some(t) = &ov.title {
+                    if !t.trim().is_empty() {
+                        item.title = t.trim().to_string();
+                    }
+                }
+                if ov.year.is_some() {
+                    item.year = ov.year;
+                }
+                if let Some(cat) = ov.category {
+                    item.category = cat;
+                }
+                if ov.series_name.is_some() {
+                    item.series_name = ov.series_name.clone();
+                }
+                if ov.season.is_some() {
+                    item.season = ov.season;
+                }
+                if ov.episode.is_some() {
+                    item.episode = ov.episode;
+                }
+                if !ov.tags.is_empty() {
+                    item.tags = ov.tags.clone();
+                    for tag in &item.tags {
+                        all_tags.insert(tag.clone());
+                    }
+                }
+                if ov.description.is_some() {
+                    item.description = ov.description.clone();
+                }
+            }
+
+            lib.items.insert(id, item.clone());
+
+            match item.category {
+                Category::Movie => lib.movies.push(item),
+                Category::Video => lib.videos.push(item),
+                Category::Series => {
+                    let sname = item
+                        .series_name
+                        .clone()
+                        .unwrap_or_else(|| "Dizi".to_string());
+                    let season = item.season.unwrap_or(1);
+                    series_map
+                        .entry(sname)
+                        .or_default()
+                        .entry(season)
+                        .or_default()
+                        .push(item);
+                }
             }
         }
     }
@@ -394,7 +450,13 @@ pub fn scan_library(canonical_root: &Path, settings: &AppSettings, data_dir: &Pa
     lib
 }
 
-fn collect_files(canonical_root: &Path, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+fn collect_files(
+    canonical_root: &Path,
+    dir: &Path,
+    depth: usize,
+    out: &mut Vec<PathBuf>,
+    lib: &mut Library,
+) {
     if depth > MAX_SCAN_DEPTH {
         return;
     }
@@ -412,19 +474,25 @@ fn collect_files(canonical_root: &Path, dir: &Path, depth: usize, out: &mut Vec<
             continue;
         };
         if file_type.is_symlink() {
-            // Only follow symlinks that still resolve inside canonical_root.
             let Some(canon) = canonical_within(canonical_root, &path) else {
+                let rel_display = path
+                    .strip_prefix(canonical_root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                lib.rejected_count += 1;
+                record_suspicious(lib, rel_display, "Klasör dışı symlink engellendi");
                 continue;
             };
             if canon.is_dir() {
-                collect_files(canonical_root, &canon, depth + 1, out);
+                collect_files(canonical_root, &canon, depth + 1, out, lib);
             } else if canon.is_file() {
                 out.push(canon);
             }
             continue;
         }
         if file_type.is_dir() {
-            collect_files(canonical_root, &path, depth + 1, out);
+            collect_files(canonical_root, &path, depth + 1, out, lib);
         } else if file_type.is_file() {
             out.push(path);
         }

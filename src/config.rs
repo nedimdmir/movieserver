@@ -12,7 +12,6 @@ pub struct Config {
     pub pin: Option<String>,
     pub allow_non_lan: bool,
     pub headless: bool,
-    pub no_open: bool,
     pub max_transcodes: usize,
     pub max_connections: usize,
     pub rescan_interval_secs: u64,
@@ -31,7 +30,6 @@ impl Default for Config {
             pin: None,
             allow_non_lan: false,
             headless: false,
-            no_open: false,
             max_transcodes: 2,
             max_connections: 64,
             rescan_interval_secs: 300,
@@ -61,14 +59,7 @@ where
             "-V" | "--version" => return Ok(CliAction::Version),
             "--print-firewall-rules" => print_fw = true,
             "--allow-non-lan" => cfg.allow_non_lan = true,
-            "--headless" => {
-                cfg.headless = true;
-                cfg.no_open = true;
-            }
-            "--no-open" => {
-                cfg.no_open = true;
-                cfg.headless = true;
-            }
+            "--headless" | "--no-open" => cfg.headless = true,
             "--host" => {
                 cfg.host = iter.next().ok_or("--host requires a value")?;
             }

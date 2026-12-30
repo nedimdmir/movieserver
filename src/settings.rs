@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::library::Category;
+use crate::security::SaltedPinHash;
 
 const SETTINGS_FILE: &str = "settings.json";
 const MAX_TAGS: usize = 12;
@@ -68,8 +69,31 @@ pub struct MediaOverride {
 #[serde(default)]
 pub struct AppSettings {
     pub media_dir: Option<PathBuf>,
+    pub media_dirs: Vec<PathBuf>,
+    pub pin_auth: Option<SaltedPinHash>,
     pub branding: BrandingConfig,
     pub overrides: HashMap<String, MediaOverride>,
+}
+
+impl AppSettings {
+    /// Returns all configured media folders (migrating legacy single `media_dir` cleanly).
+    pub fn effective_media_dirs(&self, fallback: &Path) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = Vec::new();
+        for p in &self.media_dirs {
+            if !out.contains(p) {
+                out.push(p.clone());
+            }
+        }
+        if let Some(single) = &self.media_dir {
+            if !out.contains(single) {
+                out.push(single.clone());
+            }
+        }
+        if out.is_empty() {
+            out.push(fallback.to_path_buf());
+        }
+        out
+    }
 }
 
 /// Validates a strict `#RRGGBB` CSS hex color and returns it lowercased.
